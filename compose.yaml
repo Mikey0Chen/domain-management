@@ -1,0 +1,129 @@
+name: domain-management-dev
+
+x-backend: &backend
+  image: domain-management-api:0.4.0-dev
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  environment: &backend-env
+    APP_ENV: ${APP_ENV:-development}
+    ENABLE_DEMO: ${ENABLE_DEMO:-false}
+    ENABLE_CLOUD_SYNC: ${ENABLE_CLOUD_SYNC:-false}
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,api}
+    DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
+    HTTPS_ENABLED: ${HTTPS_ENABLED:-true}
+    CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
+    DB_HOST: db
+    DB_NAME: ${DB_NAME:-domain_management}
+    DB_USER: ${DB_USER:-domain_app}
+    DB_PASSWORD_FILE: /run/secrets/db_password
+  secrets: [django_secret_key, db_password]
+  networks: [app]
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 128
+  mem_limit: 512m
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    environment:
+      POSTGRES_DB: ${DB_NAME:-domain_management}
+      POSTGRES_USER: ${DB_USER:-domain_app}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    networks: [app]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    mem_limit: 512m
+    logging: *logging
+
+  migrate:
+    <<: *backend
+    command: [python, manage.py, migrate, --noinput]
+    depends_on:
+      db: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    volumes:
+      - type: bind
+        source: ./.secrets/cloud_accounts
+        target: /run/cloud_credentials
+        read_only: true
+        bind:
+          create_host_path: false
+    command: [python, manage.py, runworker]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, manage.py, checkworker]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  web:
+    image: domain-management-web:0.4.0-dev
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports: ["${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8088}:8080"]
+    secrets: [tls_key, tls_certificate]
+    networks: [app]
+    depends_on:
+      api: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: 128m
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8081/health]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  app:
+
+volumes:
+  postgres_data:
+
+secrets:
+  django_secret_key:
+    file: ./.secrets/django_secret_key
+  db_password:
+    file: ./.secrets/db_password
+  tls_key:
+    file: ./.secrets/tls.key
+  tls_certificate:
+    file: ./.secrets/tls.crt

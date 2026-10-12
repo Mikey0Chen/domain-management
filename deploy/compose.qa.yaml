@@ -1,0 +1,8 @@
+# Isolated browser QA on a small development host. No production overrides.
+services:
+  api:
+    command: [gunicorn, config.wsgi:application, --bind, "0.0.0.0:8000", --workers, "1", --timeout, "30", --worker-tmp-dir, /tmp]
+    healthcheck:
+      interval: 30s
+  worker:
+    profiles: [qa-worker]

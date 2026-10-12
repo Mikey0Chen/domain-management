@@ -1,0 +1,6 @@
+Django>=5.2,<5.3
+djangorestframework>=3.17.2,<3.18
+gunicorn>=23,<26
+psycopg[binary]>=3.2,<4
+cryptography>=50.0.2,<51
+alibabacloud-domain20180129==5.1.1
