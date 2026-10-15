@@ -29,10 +29,10 @@ test("business assignment, audited CSV, batch tags and separate renewal approval
   expect(csv).toContain("官网与业务入口");
   expect(csv).toContain("browser-alpha.example");
   await page.getByRole("checkbox", { name: "选择本页全部域名" }).check();
-  await page.getByRole("button", { name: "批量维护（2）" }).click();
+  await page.getByRole("button", { name: "批量维护（3）" }).click();
   await page.getByLabel("标签（留空将清除）").fill("待复核");
   await page
-    .getByRole("checkbox", { name: "确认对这 2 个域名执行以上变更" })
+    .getByRole("checkbox", { name: "确认对这 3 个域名执行以上变更" })
     .check();
   await page.getByRole("button", { name: "确认批量保存" }).click();
   await expect(page.getByRole("list", { name: "批量操作结果" })).toContainText(

@@ -13,8 +13,11 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.models import Session
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from inventory.models import Project
+from reminders.models import ExpiryReminder, NotificationTask, ReminderEvent, ReminderScan
+from reminders.service import run_scan_now
 
 path = Path("/tmp/domain_browser_fixtures.json")
 if settings.APP_ENV != "test":
@@ -30,6 +33,15 @@ if os.environ.get("FIXTURE_ACTION") == "delete":
             renewal__asset__account__slug__startswith=data["prefix"]
         ).delete()
         RenewalRequest.objects.filter(asset__account__slug__startswith=data["prefix"]).delete()
+        ReminderEvent.objects.filter(
+            reminder__asset__account__slug__startswith=data["prefix"]
+        ).delete()
+        ExpiryReminder.objects.filter(asset__account__slug__startswith=data["prefix"]).delete()
+        scan_ids = data.get("reminders", {}).get("scan_ids", [])
+        NotificationTask.objects.filter(
+            Q(scan_id__in=scan_ids) | Q(requested_by__startswith=data["prefix"])
+        ).delete()
+        ReminderScan.objects.filter(pk__in=scan_ids).delete()
         DomainAsset.objects.filter(account__slug__startswith=data["prefix"]).delete()
         SyncRun.objects.filter(account__slug__startswith=data["prefix"]).delete()
         CloudAccount.objects.filter(slug__startswith=data["prefix"]).delete()
@@ -79,6 +91,9 @@ else:
             default_project=project,
             last_success_at=timezone.now() - timedelta(days=2),
         )
+        reader = get_user_model().objects.get(username=prefix + "cloudreader")
+        reader.email = prefix + "cloudreader@example.com"
+        reader.save(update_fields=["email"])
         DomainAsset.objects.create(
             account=cloud,
             project_scope=project,
@@ -86,6 +101,16 @@ else:
             expires_on=timezone.localdate() + timedelta(days=12),
             last_seen_at=timezone.now() - timedelta(days=2),
             auto_renew=True,
+            responsible_user=reader,
+            owner=reader.username,
+        )
+        gamma = DomainAsset.objects.create(
+            account=cloud,
+            project_scope=project,
+            name="browser-gamma.example",
+            expires_on=timezone.localdate() + timedelta(days=3),
+            last_seen_at=timezone.now(),
+            auto_renew=False,
         )
         hidden = DomainAsset.objects.create(
             account=cloud,
@@ -109,6 +134,15 @@ else:
         ProjectGrant.objects.create(
             user=get_user_model().objects.get(username=prefix + "reviewer"), project=project
         )
+        first = run_scan_now(requested_by="fixtures")
+        ExpiryReminder.objects.filter(asset=gamma).update(
+            opened_at=timezone.now() - timedelta(days=5)
+        )
+        second = run_scan_now(requested_by="fixtures")
+        ReminderScan.objects.filter(pk__in=[first, second]).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
         data["cloud"] = {"hidden_asset_id": str(hidden.pk)}
+        data["reminders"] = {"scan_ids": [str(first), str(second)]}
         json.dump(data, handle)
     print("Private browser fixtures created. No credential values printed.")

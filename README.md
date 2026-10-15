@@ -1,8 +1,8 @@
 # 域名资产管理系统
 
-第四阶段开发预览 `0.4.0-dev`：Vue 3 + TypeScript、Django 5.2 LTS + Django REST Framework、PostgreSQL 17、Docker Compose v2。
+第五阶段开发预览 `0.5.0-dev`：Vue 3 + TypeScript、Django 5.2 LTS + Django REST Framework、PostgreSQL 17、Docker Compose v2。
 
-当前支持：用户名和密码登录、角色与项目授权、账号停用、审计、模拟台账，以及阿里云只读分页同步、云端台账、同步状态与记录，以及资产归属编辑、批量维护、CSV 导出、续费审批／执行登记／云侧核验。**云凭据尚未配置，真实阿里云账号尚未联调；公司 SSO、真实续费联调和通知仍在后续阶段，当前版本不能用于生产。** 模拟域名限定为 `.example`，与云端资产分别保存和展示。
+当前支持：用户名和密码登录、角色与项目授权、账号停用、审计、模拟台账，以及阿里云只读分页同步、云端台账、同步状态与记录，以及资产归属编辑、批量维护、CSV 导出、续费审批／执行登记／云侧核验，以及到期扫描、我的待办、升级提醒与邮件通知（渠道未配置或开关关闭时记录为已抑制）。**云凭据与 SMTP 渠道尚未配置，真实阿里云账号与邮件送达尚未联调；公司 SSO 和真实续费联调仍在后续阶段，当前版本不能用于生产。** 模拟域名限定为 `.example`，与云端资产分别保存和展示。
 
 本次服务器预览入口：**https://47.94.123.202:8088**。账号领取、首次登录与证书核对见 [预览访问说明](docs/PREVIEW_ACCESS.md)。
 
@@ -41,13 +41,13 @@ docker compose start
 | --- | --- | --- |
 | web | Nginx + Vue、HTTPS、同源 API 代理 | 默认 127.0.0.1:8088，本次预览 0.0.0.0:8088 |
 | api | Django/Gunicorn 认证、授权、演示台账与审计 | 不映射 |
-| worker | 心跳、过期会话清理、显式启用后的只读同步与重试 | 不映射 |
+| worker | 心跳、过期会话清理、显式启用后的只读同步与重试、到期扫描与通知发送 | 不映射 |
 | migrate | 一次性迁移任务，失败则阻止后续服务启动 | 不映射 |
 | db | 开发 PostgreSQL，命名卷持久化 | 不映射 |
 
-`api` 与 `worker` 使用同一后端镜像。worker 在显式配置只读连接并开启 `ENABLE_CLOUD_SYNC=true` 后执行阿里云查询；默认开关为关闭，不发送通知。演示资产 API 拒绝写请求，`ENABLE_DEMO=false` 可关闭演示资产接口。`APP_ENV=production` 仍拒绝启动。
+`api` 与 `worker` 使用同一后端镜像。worker 在显式配置只读连接并开启 `ENABLE_CLOUD_SYNC=true` 后执行阿里云查询；到期扫描默认执行并生成系统内待办，邮件发送需 `ENABLE_NOTIFICATIONS=true` 且在 worker 上配置 SMTP，否则通知任务记录为已抑制、不外发。演示资产 API 拒绝写请求，`ENABLE_DEMO=false` 可关闭演示资产接口。`APP_ENV=production` 仍拒绝启动。
 
-云凭据仅挂载给 worker，不由网页接收或回显。接入前请阅读 [阿里云只读接入说明](docs/ALIYUN_CONNECT.md)，按官方接口核对的 RAM 权限配置专用测试身份；不使用主账号凭据。
+云凭据与 SMTP 凭据仅挂载给 worker，不由网页接收或回显。接入前请阅读 [阿里云只读接入说明](docs/ALIYUN_CONNECT.md) 与 [邮件通知配置说明](docs/NOTIFY_SMTP.md)，按官方接口核对的 RAM 权限配置专用测试身份；不使用主账号凭据，SMTP 使用公司邮件账号或授权码。
 
 域名管理员只能访问明确获授范围；业务负责人可维护授权项目内用途／备注并申请续费，单独授权的审批人可审批他人的申请。安全管理员管理普通角色账号但不能读资产、删审计或修改自身及其他系统／安全管理员。审计员仅能查询审计。详见 [权限及会话设计](docs/ARCHITECTURE.md)。
 
@@ -66,6 +66,8 @@ docker compose start
 - `GET /api/v1/cloud/options`、`POST /api/v1/cloud/assets/batch`、`POST /api/v1/cloud/assets/export`：授权项目／人员选项、最多 100 项批量维护、当前筛选最多 5000 条 CSV 导出。
 - `POST /api/v1/cloud/assets/<UUID>/renewals`、`GET /api/v1/renewals`、`GET/POST /api/v1/renewals/<UUID>`：提交申请、查询、审批／退回／执行登记／撤销。只读同步负责核验，没有人工强制“已核验”接口。
 - `GET /api/v1/cloud/accounts`、`GET/POST /api/v1/cloud/accounts/<UUID>/runs`：全项目域名管理员或系统管理员查看连接、查询最近 20 次任务及提交只读同步。
+- `GET /api/v1/reminders?status=&q=&page=`、`GET /api/v1/reminders/<UUID>`、`POST /api/v1/reminders/<UUID>`：项目授权范围内的到期待办、详情与“确认已知悉”（带版本号，审批人只读）。
+- `GET/PATCH /api/v1/notify/rules`、`GET /api/v1/notify/status`、`POST /api/v1/notify/scan`、`POST /api/v1/notify/test`、`POST /api/v1/notify/tasks/<UUID>/retry`：全项目域名管理员或系统管理员配置提醒规则与收件人、查看渠道状态、触发只读扫描与测试邮件、重试失败发送。
 
 - `GET /api/health/live`：进程存活。
 - `GET /api/health/ready`：数据库可查询且基础表已迁移；失败返回 503，不泄露连接信息。
@@ -114,5 +116,6 @@ python3 scripts/browser_check.py
 - [界面规范](DESIGN.md)、[第一阶段交付记录](docs/PHASE_1_REPORT.md)、[第二阶段交付记录](docs/PHASE_2_REPORT.md)。
 - [第四阶段交付记录](docs/PHASE_4_REPORT.md)、[业务操作说明](docs/BUSINESS_WORKFLOW.md)。
 - [第三阶段交付记录](docs/PHASE_3_REPORT.md)、[阿里云只读接入及联调](docs/ALIYUN_CONNECT.md)。
+- [第五阶段交付记录](docs/PHASE_5_REPORT.md)、[邮件通知接入及联调](docs/NOTIFY_SMTP.md)。
 
 此目录是独立仓库边界，不要上传父目录 `.codex`。尚未添加公司远程地址、推送代码或发布正式版本。

@@ -23,7 +23,9 @@ if len(SECRET_KEY) < 50:
 DEBUG = False
 ENABLE_DEMO = os.environ.get("ENABLE_DEMO", "false").lower() == "true"
 ENABLE_CLOUD_SYNC = os.environ.get("ENABLE_CLOUD_SYNC", "false").lower() == "true"
+ENABLE_NOTIFICATIONS = os.environ.get("ENABLE_NOTIFICATIONS", "false").lower() == "true"
 CLOUD_CREDENTIALS_DIR = "/run/cloud_credentials"
+NOTIFY_CREDENTIALS_DIR = "/run/notify_credentials"
 ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,api").split(",")
 INSTALLED_APPS = [
     "django.contrib.auth",
@@ -33,6 +35,7 @@ INSTALLED_APPS = [
     "inventory",
     "accounts",
     "cloudsync",
+    "reminders",
 ]
 MIDDLEWARE = [
     "config.middleware.RequestLogMiddleware",

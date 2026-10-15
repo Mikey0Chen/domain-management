@@ -16,6 +16,7 @@ class InitialPasswordInput(serializers.Serializer):
 class AccountInput(serializers.Serializer):
     username = serializers.RegexField(r"^[A-Za-z0-9._-]{3,80}$", required=False)
     display_name = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
     role = serializers.ChoiceField(
         choices=["domain_admin", "owner", "approver", "auditor"], required=False
     )

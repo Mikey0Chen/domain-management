@@ -8,9 +8,20 @@ import AuditLog from "./AuditLog.vue";
 import CloudInventory from "./CloudInventory.vue";
 import RenewalDesk from "./RenewalDesk.vue";
 import CloudConnections from "./CloudConnections.vue";
+import TodoDesk from "./TodoDesk.vue";
+import NotificationRules from "./NotificationRules.vue";
 
 const props = defineProps<{ user: User }>();
 const emit = defineEmits<{ logout: [] }>();
+const cloudQuery = ref("");
+function openAsset(name: string) {
+  cloudQuery.value = name;
+  tab.value = "cloud";
+}
+function openCloud() {
+  cloudQuery.value = "";
+  tab.value = "cloud";
+}
 const tab = ref(
   props.user.can_read_assets
     ? "inventory"
@@ -208,16 +219,23 @@ onBeforeUnmount(() => {
           ><a href="#overview" @click="tab = 'inventory'"
             ><span aria-hidden="true">◫</span>资产总览</a
           >
+          <a href="#todos" @click="tab = 'todos'">我的待办</a>
           <a href="#inventory" @click="tab = 'inventory'"
             ><span aria-hidden="true">≡</span>域名台账</a
           >
-          <a href="#cloud-assets" @click="tab = 'cloud'">云端台账</a
+          <a href="#cloud-assets" @click="openCloud">云端台账</a
           ><a href="#renewals" @click="tab = 'renewals'"
             >续费工作台</a
           ></template
         >
         <a v-if="user.can_manage_cloud" href="#cloud-sync" @click="tab = 'sync'"
           >云账号与同步</a
+        >
+        <a
+          v-if="user.can_manage_cloud"
+          href="#notify-rules"
+          @click="tab = 'rules'"
+          >通知规则</a
         >
         <a
           v-if="user.role === 'security_admin'"
@@ -232,7 +250,7 @@ onBeforeUnmount(() => {
       <div class="sidebar-note">
         <span class="small-dot"></span>开发演示环境
         <p>先让每一个域名都有清晰的归属。</p>
-        <small>v0.4.0-dev</small>
+        <small>v0.5.0-dev</small>
       </div>
     </aside>
 
@@ -440,15 +458,24 @@ onBeforeUnmount(() => {
             >
           </footer>
         </template>
+        <TodoDesk
+          v-else-if="tab === 'todos' && user.can_read_assets"
+          :user="user"
+          @open-asset="openAsset"
+        />
         <CloudInventory
           v-else-if="tab === 'cloud' && user.can_read_assets"
           :user="user"
+          :initial-query="cloudQuery"
         />
         <RenewalDesk
           v-else-if="tab === 'renewals' && user.can_read_assets"
           :user="user"
         />
         <CloudConnections v-else-if="tab === 'sync' && user.can_manage_cloud" />
+        <NotificationRules
+          v-else-if="tab === 'rules' && user.can_manage_cloud"
+        />
         <AccountManager
           v-else-if="tab === 'accounts' && user.role === 'security_admin'"
           :current-user="user"

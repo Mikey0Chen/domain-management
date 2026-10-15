@@ -30,6 +30,7 @@ const initial = ref<{ username: string; password: string } | null>(null);
 const form = ref({
   username: "",
   display_name: "",
+  email: "",
   role: "owner",
   all_projects: false,
   project_ids: [] as string[],
@@ -60,6 +61,7 @@ function open(user?: User) {
   form.value = {
     username: user?.username ?? "",
     display_name: user?.display_name ?? "",
+    email: user?.email ?? "",
     role: user?.role ?? "owner",
     all_projects: user?.all_projects ?? false,
     project_ids: [...(user?.project_ids ?? [])],
@@ -71,6 +73,7 @@ async function save() {
   try {
     const data = {
       display_name: form.value.display_name,
+      email: form.value.email.trim(),
       role: form.value.role,
       all_projects: form.value.all_projects,
       project_ids: form.value.project_ids,
@@ -174,6 +177,11 @@ onMounted(load);
           v-model="form.display_name"
           maxlength="80" /></label
       ><label
+        >邮箱（用于到期提醒，可留空）<input
+          v-model="form.email"
+          type="email"
+          maxlength="254" /></label
+      ><label
         >角色<select v-model="form.role">
           <option v-for="role in roles" :key="role.value" :value="role.value">
             {{ role.label }}
@@ -234,6 +242,7 @@ onMounted(load);
               <td>
                 <strong>{{ user.display_name }}</strong>
                 <p class="purpose">{{ user.username }}</p>
+                <p class="purpose">{{ user.email || "未填写邮箱" }}</p>
               </td>
               <td>{{ user.role_label }}</td>
               <td>

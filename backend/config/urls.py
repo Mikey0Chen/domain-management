@@ -3,8 +3,16 @@ from cloudsync import business, renewals
 from cloudsync import views as cloud_views
 from django.urls import path
 from inventory import views
+from reminders import views as reminder_views
 
 urlpatterns = [
+    path("api/v1/reminders", reminder_views.RemindersView.as_view()),
+    path("api/v1/reminders/<uuid:pk>", reminder_views.ReminderView.as_view()),
+    path("api/v1/notify/rules", reminder_views.RulesView.as_view()),
+    path("api/v1/notify/status", reminder_views.NotifyStatusView.as_view()),
+    path("api/v1/notify/scan", reminder_views.ScanRequestView.as_view()),
+    path("api/v1/notify/test", reminder_views.TestMessageView.as_view()),
+    path("api/v1/notify/tasks/<uuid:pk>/retry", reminder_views.TaskRetryView.as_view()),
     path("api/v1/cloud/options", business.OptionsView.as_view()),
     path("api/v1/cloud/assets/batch", business.BatchView.as_view()),
     path("api/v1/cloud/assets/export", business.ExportView.as_view()),

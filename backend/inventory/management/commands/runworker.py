@@ -8,12 +8,13 @@ from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
+from reminders.service import run_once as run_reminders
 
 from inventory.models import ServiceHeartbeat
 
 
 class Command(BaseCommand):
-    help = "Heartbeat, session housekeeping and explicitly enabled read-only cloud synchronization."
+    help = "Heartbeat, housekeeping, read-only cloud sync and expiry reminders when enabled."
 
     def add_arguments(self, parser):
         parser.add_argument("--once", action="store_true")
@@ -37,6 +38,7 @@ class Command(BaseCommand):
                 call_command("clearsessions", stdout=io.StringIO())
                 next_maintenance = now + 24 * 3600
             run_next()
+            run_reminders()
             if options["once"]:
                 return
             stop.wait(15)

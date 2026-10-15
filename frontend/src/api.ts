@@ -34,6 +34,7 @@ export interface User {
   id: number;
   username: string;
   display_name: string;
+  email: string;
   role: string;
   role_label: string;
   all_projects: boolean;
@@ -77,6 +78,116 @@ export interface BusinessOptions {
     all_projects: boolean;
     project_ids: string[];
   }[];
+}
+
+export interface ReminderEvent {
+  kind: string;
+  level_days: number | null;
+  audience: string;
+  backfilled: boolean;
+  actor: string;
+  note: string;
+  occurred_at: string;
+}
+
+export interface Reminder {
+  id: string;
+  asset_id: string;
+  domain: string;
+  project: string;
+  owner: string;
+  responsible_valid: boolean;
+  expires_on: string | null;
+  cycle_expires_on: string;
+  days_remaining: number | null;
+  level_days: number;
+  status: "open" | "acknowledged" | "closed";
+  status_label: string;
+  opened_at: string;
+  escalated_at: string | null;
+  acknowledged_at: string | null;
+  acknowledged_by: string;
+  closed_at: string | null;
+  close_reason: string;
+  version: number;
+  stale: boolean;
+  missing: boolean;
+  renewal_status: string | null;
+  renewal_id: string | null;
+  events?: ReminderEvent[];
+}
+
+export interface ReminderPage {
+  count: number;
+  page: number;
+  digest_within_days: number;
+  overview: {
+    open: number;
+    acknowledged: number;
+    escalated: number;
+    within_digest: number;
+    expired: number;
+    in_renewal: number;
+  };
+  results: Reminder[];
+}
+
+export interface NotificationRule {
+  levels: number[];
+  digest_within_days: number;
+  escalation_workdays: number;
+  scan_time: string;
+  include_domain_names: boolean;
+  login_url: string;
+  admin_recipients: string[];
+  version: number;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface NotificationTask {
+  id: string;
+  kind: string;
+  kind_label: string;
+  status: string;
+  status_label: string;
+  subject: string;
+  recipient_count: number;
+  attempts: number;
+  error: string;
+  next_attempt_at: string;
+  sent_at: string | null;
+  created_at: string;
+  requested_by: string;
+}
+
+export interface ReminderScan {
+  id: string;
+  scan_date: string;
+  status: string;
+  status_label: string;
+  requested_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  stats: Record<string, number>;
+  error: string;
+}
+
+export interface NotifyStatus {
+  enabled: boolean;
+  channel: {
+    name: string;
+    configured: boolean;
+    checked_at: string | null;
+    last_success_at: string | null;
+    last_failure_at: string | null;
+    last_error: string;
+    consecutive_failures: number;
+  };
+  last_scan: ReminderScan | null;
+  counts: Record<string, number>;
+  tasks: NotificationTask[];
 }
 
 export async function downloadAssets(filters: Record<string, string>) {

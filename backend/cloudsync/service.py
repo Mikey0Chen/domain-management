@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from inventory.models import AuditEvent, ServiceHeartbeat
+from reminders.service import on_expiry_changed
 from rest_framework.exceptions import PermissionDenied, Throttled
 
 from .models import CloudAccount, DomainAsset, SyncRun
@@ -90,6 +91,7 @@ def commit_snapshot(run_id, observations):
                 name=item.name,
                 defaults={"project_scope": account.default_project, "last_seen_at": now},
             )
+            previous_expiry = asset.expires_on
             asset.instance_id = item.instance_id
             asset.expires_on = item.expires_on
             asset.registered_on = item.registered_on
@@ -108,6 +110,9 @@ def commit_snapshot(run_id, observations):
                     "updated_at",
                 ]
             )
+            if asset.expires_on != previous_expiry:
+                # A changed cloud expiry date ends the current reminder cycle.
+                on_expiry_changed(asset, now)
             verify_snapshot(asset, run, now)
         DomainAsset.objects.filter(account=account, missing_since__isnull=True).exclude(
             name__in=[item.name for item in observations]

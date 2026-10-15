@@ -1,9 +1,9 @@
 # Design
 
 ## Source of truth
-- Status: Active — 第四阶段：资产归属、批量导出及续费审批；真实联调待凭据。
-- Last refreshed: 2026-10-10
-- Primary product surfaces: 密码登录、模拟台账、云端台账、业务编辑、批量导出、续费工作台、同步状态、账号授权和审计。
+- Status: Active — 第五阶段：到期扫描、待办确认与邮件通知；真实 SMTP 联调待配置。
+- Last refreshed: 2026-10-13
+- Primary product surfaces: 密码登录、模拟台账、云端台账、我的待办、业务编辑、批量导出、续费工作台、通知规则、同步状态、账号授权和审计。
 - Evidence reviewed: `docs/PRD.md`、`docs/DEVELOPMENT_PLAN.md`、现有 Vue/CSS；复核登录与续费移动截图 `artifacts/login-mobile.png`、`artifacts/phase4-renewal-390.png`。暂无公司品牌素材。
 
 ## Brand
@@ -43,7 +43,7 @@
 
 ## Components
 - Existing components to reuse: Workspace、原生表格、筛选工具栏、详情 dialog、分页和 CSS 变量。
-- New/changed components: 总览卡、风险筛选、搜索框、数据表、状态标签、详情对话框。
+- New/changed components: 总览卡、风险筛选、搜索框、数据表、状态标签、详情对话框、待办工作台、通知规则页。
 - Variants and states: 选中、聚焦、加载、空、失败、未知、正常与临期。
 - Token/component ownership: `frontend/src/style.css` 保存颜色、间距等 CSS 变量。
 
@@ -67,6 +67,7 @@
 - Success: 使用后端数据，演示标记不随成功请求消失。
 - Cloud states: 未配置账号显示准备接入说明；无同步数据、排队、同步中、成功、失败及超过 24 小时未刷新明确区分。同步失败仍可查看上次快照。日期／自动续费未知显示“未知”，本次未见显示“待核查”，不推断已删除。
 - Editing: 编辑明确区分内部业务字段与云侧只读字段；并发冲突要求刷新后重试。批量提交先显示数量与变更摘要，逐项报告失败；切换筛选清除勾选。CSV 导出当前授权筛选范围，不生成公开下载链接。
+- Reminders: 待处理、已知悉、已升级、已过期、申请处理中采用文字状态；确认知悉需填写说明并带版本检查；补发与升级在历史中单独记录。通知发送成功不代表已处理；失败发送显示原因并可重试；渠道未配置或开关关闭时任务显示为已抑制。
 - Renewal: 待审批、已退回、待执行、待核验、已核验、待到期观察和已撤销采用文字状态。执行登记必须填写控制台操作说明，只有登记后的完整同步观察到到期日延长才能核验。放弃且自动续费开启显示冲突；核验不等于财务扣款核对。历史意见保留，按钮按角色及当前状态显示。
 - Authentication: 按用户 2026-10-10 指示，用户名和密码 → 授权工作空间；仅首次登录要求更换初始密码。移除验证器与动态码入口，现有密码保留；密码不保存到 localStorage。
 - Access changes: 停用与授权调整明确告知会话失效；禁止在 UI 提供修改自身权限或其他安全管理员的入口，服务端同时拒绝。

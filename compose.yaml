@@ -1,7 +1,7 @@
 name: domain-management-dev
 
 x-backend: &backend
-  image: domain-management-api:0.4.0-dev
+  image: domain-management-api:0.5.0-dev
   build:
     context: .
     dockerfile: backend/Dockerfile
@@ -9,6 +9,7 @@ x-backend: &backend
     APP_ENV: ${APP_ENV:-development}
     ENABLE_DEMO: ${ENABLE_DEMO:-false}
     ENABLE_CLOUD_SYNC: ${ENABLE_CLOUD_SYNC:-false}
+    ENABLE_NOTIFICATIONS: ${ENABLE_NOTIFICATIONS:-false}
     DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,api}
     DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
     HTTPS_ENABLED: ${HTTPS_ENABLED:-true}
@@ -77,6 +78,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./.secrets/notify_channels
+        target: /run/notify_credentials
+        read_only: true
+        bind:
+          create_host_path: false
     command: [python, manage.py, runworker]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -89,7 +96,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: domain-management-web:0.4.0-dev
+    image: domain-management-web:0.5.0-dev
     build:
       context: .
       dockerfile: frontend/Dockerfile

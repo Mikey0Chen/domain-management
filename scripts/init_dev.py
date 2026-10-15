@@ -25,11 +25,12 @@ def main():
         raise RuntimeError("Secret directory must not be a symlink.")
     directory.mkdir(mode=0o700, exist_ok=True)
     directory.chmod(0o700)
-    cloud = directory / "cloud_accounts"
-    if cloud.is_symlink():
-        raise RuntimeError("Cloud credential directory must not be a symlink.")
-    cloud.mkdir(mode=0o755, exist_ok=True)
-    cloud.chmod(0o755)
+    for name in ["cloud_accounts", "notify_channels"]:
+        mount = directory / name
+        if mount.is_symlink():
+            raise RuntimeError("Credential directory must not be a symlink: " + name)
+        mount.mkdir(mode=0o755, exist_ok=True)
+        mount.chmod(0o755)
     # The host directory is owner-only; individual read-only mounts must be readable by
     # the non-root application UID. Compose local file mounts cannot remap ownership.
     for name in ["django_secret_key", "db_password"]:

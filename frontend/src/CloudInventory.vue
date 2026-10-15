@@ -8,7 +8,7 @@ import {
 } from "./api";
 import AssetBusiness from "./AssetBusiness.vue";
 import AssetBatch from "./AssetBatch.vue";
-const props = defineProps<{ user: User }>();
+const props = defineProps<{ user: User; initialQuery?: string }>();
 const checked = ref<string[]>([]);
 const exportBusy = ref(false);
 const actionError = ref("");
@@ -38,7 +38,7 @@ interface Result {
   overview: { total: number; due: number; unknown: number; missing: number };
 }
 const data = ref<Result | null>(null);
-const query = ref("");
+const query = ref(props.initialQuery ?? "");
 const risk = ref("all");
 const page = ref(1);
 const error = ref("");

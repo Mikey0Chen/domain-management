@@ -7,7 +7,7 @@ test("cloud inventory distinguishes unknown and stale data and shows failed sync
   await authenticate(page, "cloud");
   await page.goto("/");
   await page.getByRole("link", { name: "云端台账", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr")).toHaveCount(3);
   await expect(
     page.getByText("超过 24 小时未刷新", { exact: true }),
   ).toBeVisible();
@@ -47,7 +47,7 @@ test("project owner sees only granted cloud assets and cannot enumerate connecti
   await authenticate(page, "cloudreader");
   await page.goto("/");
   await page.getByRole("link", { name: "云端台账", exact: true }).click();
-  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody tr")).toHaveCount(2);
   await expect(page.locator("tbody")).toContainText("browser-alpha.example");
   await expect(
     page.getByRole("link", { name: "云账号与同步", exact: true }),

@@ -32,6 +32,7 @@ def user_payload(user):
         "id": user.pk,
         "username": user.username,
         "display_name": user.first_name or user.username,
+        "email": user.email,
         "role": profile.role,
         "role_label": profile.get_role_display(),
         "all_projects": profile.all_projects,
@@ -265,6 +266,7 @@ class AccountsView(APIView):
                 username=data["username"],
                 password=password,
                 first_name=data.get("display_name", ""),
+                email=data.get("email", ""),
                 is_active=data.get("is_active", True),
             )
             profile = SecurityProfile.objects.create(user=user, role=data["role"])
@@ -297,7 +299,9 @@ class AccountDetailView(APIView):
                 user.is_active = data["is_active"]
             if "display_name" in data:
                 user.first_name = data["display_name"]
-            user.save(update_fields=["is_active", "first_name"])
+            if "email" in data:
+                user.email = data["email"]
+            user.save(update_fields=["is_active", "first_name", "email"])
             apply_grants(user, profile, data)
             user = User.objects.select_related("securityprofile").get(pk=pk)
             audit.record(
