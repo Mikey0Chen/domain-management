@@ -72,4 +72,6 @@ test("domain admin sees escalation and manages notification rules", async ({
     page.getByText("通知开关未启用，测试邮件已记录为已抑制。"),
   ).toBeVisible();
   await expect(page.locator("tbody")).toContainText("已抑制");
+  await expect(page.getByRole("heading", { name: "运行状态" })).toBeVisible();
+  await expect(page.getByText("数据库备份")).toBeVisible();
 });

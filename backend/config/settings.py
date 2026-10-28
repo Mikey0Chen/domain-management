@@ -3,30 +3,45 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 
+from .secrets import get_provider
+from .startup import entries, positive_int, production_problems, truthy
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 APP_ENV = os.environ.get("APP_ENV", "development")
-if APP_ENV not in {"development", "test"}:
-    raise ImproperlyConfigured("This milestone supports development/test environments only.")
+if APP_ENV not in {"development", "test", "production"}:
+    raise ImproperlyConfigured("APP_ENV must be development, test or production.")
+IS_PRODUCTION = APP_ENV == "production"
 
-
-def secret(name):
-    filename = os.environ.get(f"{name}_FILE")
-    value = Path(filename).read_text().strip() if filename else os.environ.get(name, "")
-    if not value:
-        raise ImproperlyConfigured(f"Configure {name}_FILE or {name}.")
-    return value
-
-
-SECRET_KEY = secret("DJANGO_SECRET_KEY")
-if len(SECRET_KEY) < 50:
-    raise ImproperlyConfigured("DJANGO_SECRET_KEY must contain at least 50 characters.")
+SECRET_PROVIDER = get_provider()
+if IS_PRODUCTION:
+    # Refuse to boot on an unsafe production environment rather than degrading quietly.
+    problems = production_problems(os.environ)
+    if problems:
+        raise ImproperlyConfigured("生产配置不合规：" + "；".join(problems))
+SECRET_KEY = SECRET_PROVIDER.read("DJANGO_SECRET_KEY", minimum_length=50)
 DEBUG = False
-ENABLE_DEMO = os.environ.get("ENABLE_DEMO", "false").lower() == "true"
-ENABLE_CLOUD_SYNC = os.environ.get("ENABLE_CLOUD_SYNC", "false").lower() == "true"
-ENABLE_NOTIFICATIONS = os.environ.get("ENABLE_NOTIFICATIONS", "false").lower() == "true"
-CLOUD_CREDENTIALS_DIR = "/run/cloud_credentials"
-NOTIFY_CREDENTIALS_DIR = "/run/notify_credentials"
-ALLOWED_HOSTS = os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,api").split(",")
+ENABLE_DEMO = truthy(os.environ.get("ENABLE_DEMO", "false"))
+ENABLE_CLOUD_SYNC = truthy(os.environ.get("ENABLE_CLOUD_SYNC", "false"))
+ENABLE_NOTIFICATIONS = truthy(os.environ.get("ENABLE_NOTIFICATIONS", "false"))
+CLOUD_CREDENTIALS_DIR = os.environ.get("CLOUD_CREDENTIALS_DIR", "/run/cloud_credentials").strip()
+NOTIFY_CREDENTIALS_DIR = os.environ.get("NOTIFY_CREDENTIALS_DIR", "/run/notify_credentials").strip()
+AUDIT_CREDENTIALS_DIR = os.environ.get("AUDIT_CREDENTIALS_DIR", "/run/audit_credentials").strip()
+AUDIT_SINK = os.environ.get("AUDIT_SINK", "none").strip().lower() or "none"
+AUDIT_SINK_URL = os.environ.get("AUDIT_SINK_URL", "").strip()
+AUDIT_SINK_ADDRESS = os.environ.get("AUDIT_SINK_ADDRESS", "").strip()
+AUDIT_REQUIRE_SINK = truthy(os.environ.get("AUDIT_REQUIRE_SINK", "false"))
+BACKUP_STATE_FILE = os.environ.get("BACKUP_STATE_FILE", "").strip()
+RELEASE_VERSION = os.environ.get("RELEASE_VERSION", "").strip()
+RELEASE_COMMIT = os.environ.get("RELEASE_COMMIT", "").strip()
+ALERT_RECIPIENTS = entries(os.environ.get("ALERT_RECIPIENTS", ""))
+ALERT_SILENCE_MINUTES = positive_int(os.environ.get("ALERT_SILENCE_MINUTES"), 60)
+BACKUP_MAX_AGE_HOURS = positive_int(os.environ.get("BACKUP_MAX_AGE_HOURS"), 26)
+AUDIT_LAG_ALERT_SECONDS = positive_int(os.environ.get("AUDIT_LAG_ALERT_SECONDS"), 300)
+SYNC_STALE_HOURS = positive_int(os.environ.get("SYNC_STALE_HOURS"), 26)
+SCAN_STALE_HOURS = positive_int(os.environ.get("SCAN_STALE_HOURS"), 30)
+ALLOWED_HOSTS = entries(os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,api")) or [
+    "localhost"
+]
 INSTALLED_APPS = [
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -54,7 +69,7 @@ DATABASES = {
         "ENGINE": "django.db.backends.postgresql",
         "NAME": os.environ.get("DB_NAME", "domain_management"),
         "USER": os.environ.get("DB_USER", "domain_app"),
-        "PASSWORD": secret("DB_PASSWORD"),
+        "PASSWORD": SECRET_PROVIDER.read("DB_PASSWORD"),
         "HOST": os.environ.get("DB_HOST", "db"),
         "PORT": os.environ.get("DB_PORT", "5432"),
         "CONN_MAX_AGE": 60,

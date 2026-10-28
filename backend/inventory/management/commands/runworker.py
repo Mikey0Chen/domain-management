@@ -10,11 +10,12 @@ from django.db import close_old_connections
 from django.utils import timezone
 from reminders.service import run_once as run_reminders
 
+from inventory import auditforward, monitoring
 from inventory.models import ServiceHeartbeat
 
 
 class Command(BaseCommand):
-    help = "Heartbeat, housekeeping, read-only cloud sync and expiry reminders when enabled."
+    help = "Heartbeat, housekeeping, sync, reminders, audit forwarding and alert checks."
 
     def add_arguments(self, parser):
         parser.add_argument("--once", action="store_true")
@@ -22,6 +23,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         stop = threading.Event()
         next_maintenance = 0
+        next_alert_check = 0
         if not options["once"]:
             signal.signal(signal.SIGTERM, lambda *_: stop.set())
             signal.signal(signal.SIGINT, lambda *_: stop.set())
@@ -39,6 +41,10 @@ class Command(BaseCommand):
                 next_maintenance = now + 24 * 3600
             run_next()
             run_reminders()
+            auditforward.deliver_pending()
+            if now >= next_alert_check:
+                monitoring.run_checks()
+                next_alert_check = now + monitoring.CHECK_INTERVAL_SECONDS
             if options["once"]:
                 return
             stop.wait(15)

@@ -1,8 +1,8 @@
 # 域名资产管理系统
 
-第五阶段开发预览 `0.5.0-dev`：Vue 3 + TypeScript、Django 5.2 LTS + Django REST Framework、PostgreSQL 17、Docker Compose v2。
+第六阶段候选版本 `1.0.0-rc.1`：Vue 3 + TypeScript、Django 5.2 LTS + Django REST Framework、PostgreSQL 17、Docker Compose v2。
 
-当前支持：用户名和密码登录、角色与项目授权、账号停用、审计、模拟台账，以及阿里云只读分页同步、云端台账、同步状态与记录，以及资产归属编辑、批量维护、CSV 导出、续费审批／执行登记／云侧核验，以及到期扫描、我的待办、升级提醒与邮件通知（渠道未配置或开关关闭时记录为已抑制）。**云凭据与 SMTP 渠道尚未配置，真实阿里云账号与邮件送达尚未联调；公司 SSO 和真实续费联调仍在后续阶段，当前版本不能用于生产。** 模拟域名限定为 `.example`，与云端资产分别保存和展示。
+当前支持：用户名和密码登录、角色与项目授权、账号停用、审计、模拟台账，以及阿里云只读分页同步、云端台账、同步状态与记录，以及资产归属编辑、批量维护、CSV 导出、续费审批／执行登记／云侧核验，以及到期扫描、我的待办、升级提醒与邮件通知（渠道未配置或开关关闭时记录为已抑制），以及生产 Compose 部署、发布与回退、备份与恢复、运行监控告警和集中审计转存。**公司仓库、内部依赖源、正式证书、公司 SMTP、集中日志平台与密钥管理设施尚未接入；真实阿里云账号、邮件送达与集中转存均未联调。生产启动自检会拒绝不安全配置，但候选版本仍不能直接用于生产。** 模拟域名限定为 `.example`，与云端资产分别保存和展示。
 
 本次服务器预览入口：**https://47.94.123.202:8088**。账号领取、首次登录与证书核对见 [预览访问说明](docs/PREVIEW_ACCESS.md)。
 
@@ -53,6 +53,17 @@ docker compose start
 
 开发 PostgreSQL 的初始化用户具有测试数据库管理能力，只限演示。生产须分离迁移身份与最小权限运行身份，接入正式密钥和集中审计服务，并验证 TLS、公司认可的认证强度、数据范围权限等要求。
 
+## 生产部署与运维
+
+生产编排在 `deploy/compose.prod.yaml`：镜像按 digest 拉取、api／db／worker 不发布端口、worker 独占出站网络、数据库分离迁移与运行身份、密钥与凭据只从仓库外的文件挂载。完整步骤见 [部署与运维手册](docs/DEPLOYMENT.md)。
+
+- 发布与回退：`scripts/release_build.sh --version <版本> [--registry <仓库>] [--push]` 产出 `dist/release-<版本>.json`，把其中的 digest 写进部署环境文件的 `API_IMAGE`／`WEB_IMAGE`；回退即指回上一版本 digest 后 `docker compose up -d`。
+- 备份与恢复：`scripts/backup.sh` 以数据库属主身份（自托管库的引导超级用户，仅运维工具使用）在 db 容器内执行 `pg_dump`，校验归档、可选 GPG 加密、按份数保留，并写 `last_backup.json` 供告警与运行状态页读取；`scripts/restore_backup.sh` 在单事务内恢复并重授权限，失败不改动现有数据。
+- 集中审计：配置 `AUDIT_SINK=http|syslog` 后，每条审计事件在同一事务写入转存队列，worker 退避重试，失败可用 `retry_auditforward` 重排；滞后与失败进入运行告警。投递至少一次，载荷带事件 ID 供日志平台去重。
+- 监控告警：worker 每分钟检查备份过期、同步连续失败、通知失败、审计转存滞后与到期扫描停止，按 `ALERT_SILENCE_MINUTES` 静默重复提醒，条件恢复后发恢复通知；运行状态见 `GET /api/v1/ops/status` 与「通知规则」页。
+- 生产启动自检：`APP_ENV=production` 时校验 HTTPS、允许主机与 CSRF 来源、演示开关、告警收件人、审计目标以及密钥文件类型与权限，任一不合规即拒绝启动并打印中文原因。
+- 内部依赖源：构建时用 `PYTHON_IMAGE`／`NODE_IMAGE`／`NGINX_IMAGE`／`PIP_INDEX_URL`／`PIP_TRUSTED_HOST`／`NPM_REGISTRY` 指向公司镜像与包源，依赖仍由锁文件与哈希固定。
+
 ## 接口与数据
 
 除健康检查和登录流程外，接口均要求完成密码登录及必要的初始改密；所有 POST/PATCH 要求 CSRF。资产列表、统计、搜索和详情使用相同的项目权限过滤。
@@ -68,6 +79,7 @@ docker compose start
 - `GET /api/v1/cloud/accounts`、`GET/POST /api/v1/cloud/accounts/<UUID>/runs`：全项目域名管理员或系统管理员查看连接、查询最近 20 次任务及提交只读同步。
 - `GET /api/v1/reminders?status=&q=&page=`、`GET /api/v1/reminders/<UUID>`、`POST /api/v1/reminders/<UUID>`：项目授权范围内的到期待办、详情与“确认已知悉”（带版本号，审批人只读）。
 - `GET/PATCH /api/v1/notify/rules`、`GET /api/v1/notify/status`、`POST /api/v1/notify/scan`、`POST /api/v1/notify/test`、`POST /api/v1/notify/tasks/<UUID>/retry`：全项目域名管理员或系统管理员配置提醒规则与收件人、查看渠道状态、触发只读扫描与测试邮件、重试失败发送。
+- `GET /api/v1/ops/status`：全项目域名管理员或系统管理员查看发布版本与提交、worker 心跳、备份新鲜度、审计转存队列、运行告警、通知失败数与云连接最近成功时间。
 
 - `GET /api/health/live`：进程存活。
 - `GET /api/health/ready`：数据库可查询且基础表已迁移；失败返回 503，不泄露连接信息。
@@ -92,7 +104,7 @@ cd ..
 sh scripts/check.sh
 ```
 
-`check.sh` 检查格式、类型、Python 静态安全规则、基础密钥规则、证书生成回归、迁移差异，并在开发 PostgreSQL 中创建独立测试数据库运行后端测试。证书测试严格检查扩展、访问地址、签名及公私钥匹配，避免宿主机默认配置生成浏览器无法解析的证书。完整检查依赖运行中的 Compose 环境。基础密钥规则只是早期检查，后续接入公司正式扫描服务和 Git 历史检查。
+`check.sh` 检查格式、类型、Python 静态安全规则、基础密钥规则、证书生成回归、迁移差异，并在开发 PostgreSQL 中创建独立测试数据库运行后端测试。第六阶段起还执行生产配置与密钥校验、审计转存、监控告警的运行状态接口测试（`backend/config/tests.py`、`backend/inventory/test_*.py`），并可用 `scripts/release_build.sh`、`scripts/backup.sh`、`scripts/restore_backup.sh` 完成发布与备份演练。证书测试严格检查扩展、访问地址、签名及公私钥匹配，避免宿主机默认配置生成浏览器无法解析的证书。完整检查依赖运行中的 Compose 环境。基础密钥规则只是早期检查，后续接入公司正式扫描服务和 Git 历史检查。
 
 ```sh
 .venv/bin/pip-audit --disable-pip --no-deps --cache-dir /tmp/domain-pip-audit -r backend/requirements.lock

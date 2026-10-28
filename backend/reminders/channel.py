@@ -84,6 +84,11 @@ def read_smtp():
 
 def deliver(task):
     """Send one task. Returns None on success or a stable error code; never raises."""
+    return send(task.recipients, task.subject, task.body)
+
+
+def send(recipients, subject, body):
+    """Send one plain-text message. Returns None on success or a stable error code; never raises."""
     if not settings.ENABLE_NOTIFICATIONS:
         return "channel_disabled"
     try:
@@ -92,9 +97,9 @@ def deliver(task):
         return error.code
     message = EmailMessage()
     message["From"] = config["sender"]
-    message["To"] = ", ".join(task.recipients)
-    message["Subject"] = task.subject
-    message.set_content(task.body)
+    message["To"] = ", ".join(recipients)
+    message["Subject"] = subject
+    message.set_content(body)
     context = ssl.create_default_context()
     try:
         if config["security"] == "ssl":

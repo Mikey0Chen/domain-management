@@ -3,12 +3,18 @@ ARG NGINX_IMAGE=nginx:stable-alpine@sha256:0985e772fb9f729e6fa0980da05fca5d9c468
 FROM ${NODE_IMAGE} AS build
 WORKDIR /app
 COPY frontend/package*.json ./
-RUN npm ci --ignore-scripts
+# Internal dependency sources: the release build forwards NPM_REGISTRY so an internal mirror can
+# serve the locked npm packages. An empty value keeps the public default.
+ARG NPM_REGISTRY=
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi \
+ && npm ci --ignore-scripts
 COPY frontend/ ./
 RUN npm run build
 
 FROM ${NGINX_IMAGE} AS runtime
-COPY deploy/nginx.conf /etc/nginx/nginx.conf
+# Release builds pass the production configuration; development keeps the preview defaults.
+ARG NGINX_CONF=deploy/nginx.conf
+COPY ${NGINX_CONF} /etc/nginx/nginx.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 USER 101:101
 EXPOSE 8080

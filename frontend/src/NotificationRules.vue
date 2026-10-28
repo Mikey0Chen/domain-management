@@ -6,9 +6,11 @@ import {
   type NotificationRule,
   type NotificationTask,
   type NotifyStatus,
+  type OpsStatus,
 } from "./api";
 const rule = ref<NotificationRule | null>(null);
 const status = ref<NotifyStatus | null>(null);
+const ops = ref<OpsStatus | null>(null);
 const form = ref({
   levels: "",
   digest_within_days: 7,
@@ -30,6 +32,11 @@ function time(value: string | null) {
   return value
     ? new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })
     : "—";
+}
+function relative(seconds: number | null | undefined) {
+  if (seconds == null) return "—";
+  if (seconds < 3600) return `${Math.round(seconds / 60)} 分钟前`;
+  return `${Math.round(seconds / 3600)} 小时前`;
 }
 function fill(value: NotificationRule) {
   rule.value = value;
@@ -56,16 +63,18 @@ async function load() {
   busy.value = true;
   error.value = "";
   try {
-    const [rules, state] = await Promise.all([
+    const [rules, state, opsState] = await Promise.all([
       request<{ result: NotificationRule }>(
         "/api/v1/notify/rules",
         current.signal,
       ),
       request<NotifyStatus>("/api/v1/notify/status", current.signal),
+      request<OpsStatus>("/api/v1/ops/status", current.signal),
     ]);
     if (!current.signal.aborted) {
       fill(rules.result);
       status.value = state;
+      ops.value = opsState;
     }
   } catch (cause) {
     if (!current.signal.aborted)
@@ -216,6 +225,68 @@ onBeforeUnmount(() => controller?.abort());
           发送测试邮件
         </button>
       </div>
+    </section>
+    <section v-if="ops" class="business-section" aria-label="运行状态">
+      <h3>运行状态</h3>
+      <dl>
+        <div>
+          <dt>发布版本</dt>
+          <dd>
+            {{ ops.release.version || "未标记" }} ·
+            {{
+              ops.release.commit ? ops.release.commit.slice(0, 12) : "未标记"
+            }}
+          </dd>
+        </div>
+        <div>
+          <dt>任务进程</dt>
+          <dd>
+            {{ ops.worker.available ? "运行中" : "无心跳" }} ·
+            {{ time(ops.worker.last_seen) }}
+          </dd>
+        </div>
+        <div>
+          <dt>数据库备份</dt>
+          <dd v-if="!ops.backup.configured">未配置备份状态文件</dd>
+          <dd v-else>
+            {{ ops.backup.healthy ? "正常" : "异常" }} ·
+            {{ relative(ops.backup.age_seconds) }}
+            <span v-if="ops.backup.encrypted"> · 已加密</span>
+            <span v-if="ops.backup.file"> · {{ ops.backup.file }}</span>
+            <span v-if="ops.backup.error" class="warning-text">
+              · {{ ops.backup.error }}</span
+            >
+          </dd>
+        </div>
+        <div>
+          <dt>审计转存</dt>
+          <dd>
+            目标 {{ ops.audit.sink }} · 待转存 {{ ops.audit.pending }} · 失败
+            {{ ops.audit.failed }}
+            <span v-if="ops.audit.oldest_pending_seconds != null">
+              · 最久 {{ relative(ops.audit.oldest_pending_seconds) }}</span
+            >
+          </dd>
+        </div>
+        <div>
+          <dt>运行告警</dt>
+          <dd v-if="!ops.alerts.length">暂无告警记录</dd>
+          <dd v-else>
+            <ul class="history-list">
+              <li v-for="alert in ops.alerts" :key="alert.key">
+                {{ alert.label }}：{{ alert.active ? "告警中" : "已恢复" }} ·
+                {{ time(alert.last_attempt_at || alert.since) }}
+                <span
+                  v-if="alert.active && alert.last_error"
+                  class="warning-text"
+                >
+                  邮件未送达：{{ alert.last_error }}</span
+                >
+              </li>
+            </ul>
+          </dd>
+        </div>
+      </dl>
     </section>
     <form v-if="rule" class="business-form" @submit.prevent="save">
       <h3>提醒规则</h3>

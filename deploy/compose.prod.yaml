@@ -1,0 +1,254 @@
+# Production orchestration for the domain management system.
+#
+# Images are published by scripts/release_build.sh and pulled by digest; nothing is built on
+# the application server. Configuration, secrets, credentials and certificates live outside the
+# repository (/etc/domain-management by default). See docs/DEPLOYMENT.md.
+#
+#   docker compose -f deploy/compose.prod.yaml --env-file /etc/domain-management/env up -d
+#
+# Network layout: only the web container publishes a host port. The database, API and worker
+# are reachable only inside the internal network; the worker additionally joins an egress
+# network because only it calls Aliyun, the SMTP relay and the audit sink.
+
+name: domain-management
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: ${LOG_MAX_SIZE:-10m}
+    max-file: "${LOG_MAX_FILE:-5}"
+
+x-backend: &backend
+  # Release builds set this to registry/repository@sha256:<manifest digest>; a pre-loaded
+  # air-gapped host may use a local tag instead.
+  image: ${API_IMAGE:?set API_IMAGE}
+  # "missing" pulls the digest when absent; air-gapped servers pre-load images and set "never".
+  pull_policy: ${IMAGE_PULL_POLICY:-missing}
+  env_file: ["${ENV_FILE:-/etc/domain-management/env}"]
+  environment: &backend-env
+    APP_ENV: production
+    SECRET_PROVIDER: file
+    DJANGO_SECRET_KEY_FILE: /run/secrets/django_secret_key
+    DB_PASSWORD_FILE: /run/secrets/db_app_password
+    CLOUD_CREDENTIALS_DIR: /run/cloud_credentials
+    NOTIFY_CREDENTIALS_DIR: /run/notify_credentials
+    AUDIT_CREDENTIALS_DIR: /run/audit_credentials
+    BACKUP_STATE_FILE: /run/backup_state/last_backup.json
+    DB_HOST: ${DB_HOST:-db}
+    DB_PORT: ${DB_PORT:-5432}
+    DB_NAME: ${DB_NAME:-domain_management}
+    DB_USER: ${DB_APP_USER:-domain_app}
+    DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?set DJANGO_ALLOWED_HOSTS}
+    CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:?set CSRF_TRUSTED_ORIGINS}
+    HTTPS_ENABLED: "true"
+    RELEASE_VERSION: ${RELEASE_VERSION:-}
+    RELEASE_COMMIT: ${RELEASE_COMMIT:-}
+  secrets: [django_secret_key, db_app_password]
+  networks: [app]
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 256
+  mem_limit: ${API_MEMORY_LIMIT:-768m}
+  logging: *logging
+  restart: unless-stopped
+  stop_grace_period: 30s
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    environment:
+      POSTGRES_DB: ${DB_NAME:-domain_management}
+      POSTGRES_USER: ${DB_OWNER_USER:-domain_owner}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    secrets: [db_owner_password]
+    volumes:
+      - ${DATA_DIR:-/var/lib/domain-management}/postgres:/var/lib/postgresql/data
+    networks: [app]
+    shm_size: ${DB_SHM_SIZE:-256mb}
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    mem_limit: ${DB_MEMORY_LIMIT:-1g}
+    logging: *logging
+
+  # Creates the migration and runtime identities. Runs before migrations so that tables created
+  # later inherit the runtime grants.
+  db-init:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    env_file: ["${ENV_FILE:-/etc/domain-management/env}"]
+    depends_on:
+      db: {condition: service_healthy}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        export PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
+        psql -v ON_ERROR_STOP=1 \
+          -v db_name="$${DB_NAME}" \
+          -v migrate_user="$${DB_MIGRATE_USER}" \
+          -v migrate_password="$$(cat /run/secrets/db_migrate_password)" \
+          -v app_user="$${DB_APP_USER}" \
+          -v app_password="$$(cat /run/secrets/db_app_password)" \
+          -h "$${DB_HOST}" -p "$${DB_PORT}" -U "$${DB_OWNER_USER}" -d "$${DB_NAME}" -f /sql/roles.sql
+        echo "Database roles and schema privileges are in place."
+    secrets: [db_owner_password, db_migrate_password, db_app_password]
+    volumes:
+      - ./db/roles.sql:/sql/roles.sql:ro
+    networks: [app]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+
+  migrate:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      DB_USER: ${DB_MIGRATE_USER:-domain_migrate}
+      DB_PASSWORD_FILE: /run/secrets/db_migrate_password
+    secrets: [django_secret_key, db_migrate_password]
+    command: [python, manage.py, migrate, --noinput]
+    depends_on:
+      db-init: {condition: service_completed_successfully}
+    restart: "no"
+
+  # Re-applies grants and the append-only audit restrictions to the tables created above.
+  db-finalize:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    env_file: ["${ENV_FILE:-/etc/domain-management/env}"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        export PGPASSWORD="$$(cat /run/secrets/db_owner_password)"
+        psql -v ON_ERROR_STOP=1 \
+          -v db_name="$${DB_NAME}" \
+          -v migrate_user="$${DB_MIGRATE_USER}" \
+          -v migrate_password="$$(cat /run/secrets/db_migrate_password)" \
+          -v app_user="$${DB_APP_USER}" \
+          -v app_password="$$(cat /run/secrets/db_app_password)" \
+          -h "$${DB_HOST}" -p "$${DB_PORT}" -U "$${DB_OWNER_USER}" -d "$${DB_NAME}" -f /sql/roles.sql
+        echo "Runtime grants and audit restrictions applied."
+    secrets: [db_owner_password, db_migrate_password, db_app_password]
+    volumes:
+      - ./db/roles.sql:/sql/roles.sql:ro
+    networks: [app]
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "no"
+
+  api:
+    <<: *backend
+    command:
+      - gunicorn
+      - config.wsgi:application
+      - --bind
+      - 0.0.0.0:8000
+      - --workers
+      - "${GUNICORN_WORKERS:-3}"
+      - --timeout
+      - "${GUNICORN_TIMEOUT:-30}"
+      - --worker-tmp-dir
+      - /tmp
+      - --access-logfile
+      - "-"
+    depends_on:
+      db-finalize: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3)"]
+      interval: 20s
+      timeout: 10s
+      retries: 6
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    command: [python, manage.py, runworker]
+    mem_limit: ${WORKER_MEMORY_LIMIT:-768m}
+    depends_on:
+      db-finalize: {condition: service_completed_successfully}
+    volumes:
+      # Credential directories must exist on the host; Compose must not create them silently.
+      - type: bind
+        source: ${CREDENTIALS_DIR:-/etc/domain-management/credentials}/cloud_accounts
+        target: /run/cloud_credentials
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CREDENTIALS_DIR:-/etc/domain-management/credentials}/notify_channels
+        target: /run/notify_credentials
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${CREDENTIALS_DIR:-/etc/domain-management/credentials}/audit
+        target: /run/audit_credentials
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${STATE_DIR:-/var/lib/domain-management/state}
+        target: /run/backup_state
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [app, egress]
+    healthcheck:
+      test: [CMD, python, manage.py, checkworker]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 45s
+
+  web:
+    image: ${WEB_IMAGE:?set WEB_IMAGE}
+    pull_policy: ${IMAGE_PULL_POLICY:-missing}
+    env_file: ["${ENV_FILE:-/etc/domain-management/env}"]
+    ports: ["${WEB_BIND:-0.0.0.0}:${WEB_PORT:-443}:8443"]
+    volumes:
+      - ${TLS_DIR:-/etc/domain-management/tls}/tls.crt:/etc/nginx/certs/tls.crt:ro
+      - ${TLS_DIR:-/etc/domain-management/tls}/tls.key:/etc/nginx/certs/tls.key:ro
+    networks: [edge, app]
+    depends_on:
+      api: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=32m"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 128
+    mem_limit: ${WEB_MEMORY_LIMIT:-256m}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8081/health]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  # Published entry point.
+  edge:
+  # Internal network: no route to or from outside the deployment.
+  app:
+    internal: true
+  # Only the worker joins this network, because only the worker calls external services.
+  egress:
+
+secrets:
+  django_secret_key:
+    file: ${SECRETS_DIR:-/etc/domain-management/secrets}/django_secret_key
+  db_owner_password:
+    file: ${SECRETS_DIR:-/etc/domain-management/secrets}/db_owner_password
+  db_migrate_password:
+    file: ${SECRETS_DIR:-/etc/domain-management/secrets}/db_migrate_password
+  db_app_password:
+    file: ${SECRETS_DIR:-/etc/domain-management/secrets}/db_app_password

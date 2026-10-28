@@ -89,10 +89,12 @@ services:
       migrate: {condition: service_completed_successfully}
     healthcheck:
       test: [CMD, python, manage.py, checkworker]
-      interval: 15s
-      timeout: 5s
+      # A Django cold start plus a database query takes about 6 seconds on a small host, so a
+      # 5-second timeout reported a healthy worker as unhealthy.
+      interval: 30s
+      timeout: 20s
       retries: 3
-      start_period: 15s
+      start_period: 45s
     restart: unless-stopped
 
   web:

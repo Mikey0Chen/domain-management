@@ -2,6 +2,8 @@ from datetime import timedelta
 
 from accounts.audit import record
 from accounts.permissions import CanReadAssets, scoped_domains
+from cloudsync.models import CloudAccount
+from cloudsync.views import CloudOperator
 from django.conf import settings
 from django.db import connection
 from django.db.models import Q
@@ -9,11 +11,14 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.views.decorators.http import require_safe
+from reminders.channel import ERROR_MESSAGES
+from reminders.models import NotificationTask
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import DemoDomain, ServiceHeartbeat
+from . import auditforward, monitoring
+from .models import AlertState, DemoDomain, ServiceHeartbeat
 from .serializers import DemoDomainSerializer, DomainQuery
 
 
@@ -104,3 +109,66 @@ class DemoOverview(DemoOnlyView):
         }
         self.record_access(request, "demo.overview.read")
         return Response(data)
+
+
+OPS_ERROR_MESSAGES = dict(ERROR_MESSAGES)
+OPS_ERROR_MESSAGES["alert_recipients_unset"] = "未配置告警值守收件人，告警未发送。"
+
+
+class OpsStatus(APIView):
+    """Deployment-level runtime status for cloud operators: release, backup, audit, alerts."""
+
+    permission_classes = [CloudOperator]
+
+    def get(self, request):
+        now = timezone.now()
+        heartbeat = ServiceHeartbeat.objects.filter(name="worker").first()
+        audit = auditforward.queue_stats(now)
+        audit["sink"] = settings.AUDIT_SINK
+        alerts = [
+            {
+                "key": state.key,
+                "label": monitoring.ALERT_LABELS.get(state.key, state.key),
+                "active": state.active,
+                "since": state.since,
+                "last_sent_at": state.last_sent_at,
+                "last_attempt_at": state.last_attempt_at,
+                "last_error": OPS_ERROR_MESSAGES.get(state.last_error_code, ""),
+                "detail": state.detail,
+            }
+            for state in AlertState.objects.order_by("key")
+        ]
+        notify_counts = {
+            key: NotificationTask.objects.filter(status=key).count()
+            for key in ("queued", "sending", "failed")
+        }
+        record(request, "ops.status.read", object_type="service_heartbeat", object_id="worker")
+        return Response(
+            {
+                "release": {
+                    "version": settings.RELEASE_VERSION,
+                    "commit": settings.RELEASE_COMMIT,
+                },
+                "worker": {
+                    "last_seen": heartbeat.last_seen if heartbeat else None,
+                    "available": bool(
+                        heartbeat and heartbeat.last_seen >= now - timedelta(seconds=45)
+                    ),
+                },
+                "backup": monitoring.backup_status(now),
+                "audit": audit,
+                "alerts": alerts,
+                "notify": notify_counts,
+                "sync": {
+                    "enabled": settings.ENABLE_CLOUD_SYNC,
+                    "accounts": [
+                        {
+                            "slug": account.slug,
+                            "enabled": account.enabled,
+                            "last_success_at": account.last_success_at,
+                        }
+                        for account in CloudAccount.objects.order_by("slug")
+                    ],
+                },
+            }
+        )

@@ -190,6 +190,52 @@ export interface NotifyStatus {
   tasks: NotificationTask[];
 }
 
+export interface OpsAlert {
+  key: string;
+  label: string;
+  active: boolean;
+  since: string | null;
+  last_sent_at: string | null;
+  last_attempt_at: string | null;
+  last_error: string;
+  detail: Record<string, unknown>;
+}
+
+export interface OpsStatus {
+  release: { version: string; commit: string };
+  worker: { last_seen: string | null; available: boolean };
+  backup: {
+    configured: boolean;
+    state?: string;
+    healthy?: boolean;
+    finished_at?: string | null;
+    file?: string;
+    bytes?: number;
+    sha256?: string;
+    encrypted?: boolean;
+    verified?: boolean;
+    age_seconds?: number;
+    error?: string;
+  };
+  audit: {
+    sink: string;
+    pending: number;
+    failed: number;
+    oldest_pending_seconds: number | null;
+    last_delivered_at: string | null;
+  };
+  alerts: OpsAlert[];
+  notify: Record<string, number>;
+  sync: {
+    enabled: boolean;
+    accounts: {
+      slug: string;
+      enabled: boolean;
+      last_success_at: string | null;
+    }[];
+  };
+}
+
 export async function downloadAssets(filters: Record<string, string>) {
   const response = await fetch("/api/v1/cloud/assets/export", {
     method: "POST",

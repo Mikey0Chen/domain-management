@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/v1/notify/scan", reminder_views.ScanRequestView.as_view()),
     path("api/v1/notify/test", reminder_views.TestMessageView.as_view()),
     path("api/v1/notify/tasks/<uuid:pk>/retry", reminder_views.TaskRetryView.as_view()),
+    path("api/v1/ops/status", views.OpsStatus.as_view()),
     path("api/v1/cloud/options", business.OptionsView.as_view()),
     path("api/v1/cloud/assets/batch", business.BatchView.as_view()),
     path("api/v1/cloud/assets/export", business.ExportView.as_view()),
