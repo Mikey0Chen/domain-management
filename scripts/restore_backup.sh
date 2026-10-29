@@ -44,6 +44,16 @@ compose() {
   docker compose -f "$COMPOSE_FILE" "$@"
 }
 
+# The Compose project name comes from deploy/compose.prod.yaml; operators who started the stack
+# under another name set COMPOSE_PROJECT_NAME. Verify the deployment is actually reachable before
+# touching anything, so a mistargeted run fails loudly instead of acting on the wrong stack.
+PROJECT_NAME=${COMPOSE_PROJECT_NAME:-domain-management}
+if ! compose ps --status running db 2>/dev/null | grep -q .; then
+  echo "PROJECT_NOT_RUNNING: database service db is not running in Compose project '${PROJECT_NAME}'." >&2
+  echo "Set COMPOSE_PROJECT_NAME to the deployment's project name (see docs/DEPLOYMENT.md)." >&2
+  exit 2
+fi
+
 if [ "$LIST" = yes ]; then
   compose exec -T db pg_restore --list <"$ARCHIVE"
   exit 0

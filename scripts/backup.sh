@@ -56,6 +56,16 @@ compose() {
   docker compose -f "$COMPOSE_FILE" "$@"
 }
 
+# The Compose project name comes from deploy/compose.prod.yaml; operators who started the stack
+# under another name set COMPOSE_PROJECT_NAME. Verify the deployment is actually reachable before
+# touching anything, so a mistargeted run fails loudly instead of acting on the wrong stack.
+PROJECT_NAME=${COMPOSE_PROJECT_NAME:-domain-management}
+if ! compose ps --status running db 2>/dev/null | grep -q .; then
+  echo "PROJECT_NOT_RUNNING: database service db is not running in Compose project '${PROJECT_NAME}'." >&2
+  echo "Set COMPOSE_PROJECT_NAME to the deployment's project name (see docs/DEPLOYMENT.md)." >&2
+  exit 2
+fi
+
 write_state() {
   BACKUP_STATUS=$1 BACKUP_ERROR=${2:-} BACKUP_NAME=$NAME BACKUP_TARGET=$TARGET \
     DATABASE=$DB_NAME STATE_FILE=$STATE_FILE python3 - <<'PY'
