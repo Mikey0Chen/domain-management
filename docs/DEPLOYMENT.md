@@ -189,7 +189,7 @@ worker 每分钟检查五类条件，写成 `AlertState` 状态行，并复用�
 ## 10. 网络边界与证书
 
 - 只发布 `web` 的 `${WEB_PORT}`（默认 443）。`api`／`db`／`worker` 不发布端口；`app` 网络 `internal: true`，只有 `worker` 额外接入 `egress` 访问阿里云、SMTP 与日志平台。
-- 更换证书：替换 `tls/tls.crt`、`tls/tls.key` 后 `docker compose ... restart web`。
+- 证书文件必须是 `0444`：web 容器以 uid 101 运行，`0600`／`0400` 会让 nginx 以 `cannot load certificate ... Permission denied` 退出并反复重启（健康检查失败，入口不可用）。更换证书：替换 `tls/tls.crt`、`tls/tls.key`（保持 `0444`）后 `docker compose ... restart web`。
 - Nginx 已启用 HSTS、CSP、`X-Frame-Options: DENY` 等响应头，并对 `/api` 限速（10 r/s，突发 30），请求日志省略查询串与路径。
 
 ## 11. 常见故障

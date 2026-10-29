@@ -218,13 +218,15 @@ def deliver(forward):
 
 def claim(now):
     with transaction.atomic():
+        # Deliberately no select_related: PostgreSQL takes the FOR UPDATE lock on every table in
+        # the join, and the audit table has UPDATE revoked by design (append-only), so locking it
+        # would fail with "permission denied". The audit row is immutable and never needs a lock.
         forward = (
             AuditForward.objects.select_for_update(skip_locked=True)
             .filter(
                 Q(status="pending", next_attempt_at__lte=now)
                 | Q(status="sending", lease_until__lte=now)
             )
-            .select_related("event")
             .order_by("created_at", "id")
             .first()
         )
@@ -267,9 +269,7 @@ def requeue(forward, error_code, now):
 
 def record_outcome(forward_id, error_code, now):
     with transaction.atomic():
-        forward = (
-            AuditForward.objects.select_for_update().select_related("event").get(pk=forward_id)
-        )
+        forward = AuditForward.objects.select_for_update().get(pk=forward_id)
         if forward.status != "sending":
             return
         if error_code is None:
