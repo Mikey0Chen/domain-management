@@ -165,6 +165,15 @@ services:
       - "-"
     depends_on:
       db-finalize: {condition: service_completed_successfully}
+    volumes:
+      # The ops status endpoint reports backup freshness, so the api needs the same read-only view
+      # of the backup state file the worker reads for the backup alert. Without this mount
+      # /api/v1/ops/status always reports the state as unreadable, even when backups are healthy.
+      - type: bind
+        source: ${STATE_DIR:-/var/lib/domain-management/state}
+        target: /run/backup_state
+        read_only: true
+        bind: {create_host_path: false}
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health/ready', timeout=3)"]
       interval: 20s

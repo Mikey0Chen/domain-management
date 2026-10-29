@@ -129,5 +129,6 @@ python3 scripts/browser_check.py
 - [第四阶段交付记录](docs/PHASE_4_REPORT.md)、[业务操作说明](docs/BUSINESS_WORKFLOW.md)。
 - [第三阶段交付记录](docs/PHASE_3_REPORT.md)、[阿里云只读接入及联调](docs/ALIYUN_CONNECT.md)。
 - [第五阶段交付记录](docs/PHASE_5_REPORT.md)、[邮件通知接入及联调](docs/NOTIFY_SMTP.md)。
+- [第六阶段交付记录](docs/PHASE_6_REPORT.md)、[生产部署与运维](docs/DEPLOYMENT.md)。
 
-此目录是独立仓库边界，不要上传父目录 `.codex`。尚未添加公司远程地址、推送代码或发布正式版本。
+此目录是独立仓库边界，不要上传父目录 `.codex`。代码已推送到私有仓库备份；公司远程地址、正式版本发布与生产投用仍未进行。

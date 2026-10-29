@@ -1,0 +1,66 @@
+# 第六阶段交付记录
+
+日期：2026-10-29。版本：`1.0.0-rc.1`（候选）。第六阶段开发与隔离验证已完成；公司仓库、内部依赖源、正式证书、公司 SMTP、集中日志平台与密钥管理设施仍未接入，候选版本不能直接投用。
+
+## 已实现
+
+- **生产编排**（`deploy/compose.prod.yaml`）：应用镜像按 digest 拉取，服务器不构建；数据库分离属主、迁移与运行三个身份（`db-init` 建角色、`migrate` 迁移、`db-finalize` 对既有表重授权限并限制审计表写入），运行时身份不能建库改角色；`api`／`db`／`worker` 不发布端口，`app` 网络 `internal: true`，仅 `worker` 接入 `egress`；容器只读根文件系统、`cap_drop: ALL`、`no-new-privileges`；密钥、凭据、证书从仓库外文件挂载，凭据目录缺失即报错而不是静默创建。
+- **生产入口**（`deploy/nginx.prod.conf`）：容器内 8443 提供 TLS（免特权端口），HSTS、CSP、`X-Frame-Options` 等响应头，`/api` 限速 10 r/s 突发 30，请求日志省略查询串与路径，8081 仅提供健康检查。
+- **密钥与启动自检**（`backend/config/secrets.py`、`backend/config/startup.py`）：密钥文件提供方拒绝符号链接、超限文件与写／执行位；未实现的 KMS／Vault 名称被明确拒绝而不是回落文件；`APP_ENV=production` 时校验 HTTPS、允许主机、CSRF 来源、演示开关、告警收件人格式、审计目标配置（含 `AUDIT_REQUIRE_SINK`）与必需密钥文件，任一不合规即拒绝启动并给出中文原因。
+- **发布与回退**（`scripts/release_build.sh`）：构建 api／web 镜像并打 OCI 标签，产出 `dist/release-<版本>.json`（版本、提交、是否脏树、镜像 id 与 digest、内部源参数），支持 `--push` 与 `--save-dir`（内网隔离线传输）；Dockerfile 支持 `PYTHON_IMAGE`／`NODE_IMAGE`／`NGINX_IMAGE`／`PIP_INDEX_URL`／`PIP_TRUSTED_HOST`／`NPM_REGISTRY`，依赖仍由锁文件与哈希固定；工作树不干净时拒绝构建。
+- **备份与恢复**（`scripts/backup.sh`、`scripts/restore_backup.sh`、`deploy/db/roles.sql`）：在 db 容器内以属主身份 `pg_dump`，口令不出现在宿主机命令行；归档先经 `pg_restore --list` 校验，可选公司 GPG 加密，按份数保留且失败不删旧归档；写 `last_backup.json` 供告警与运行状态页读取；恢复以迁移身份在**单事务**内 `--clean --if-exists --no-owner --exit-on-error`，失败整体回滚且服务保持停止，成功后再重授权限并 `up -d --wait` 应用更新的迁移；两个脚本在动数据库前先确认 Compose 项目里 `db` 服务在运行，项目名不符即以 `PROJECT_NOT_RUNNING` 退出。
+- **集中审计转存**（`backend/inventory/auditforward.py`、`inventory_auditforward`）：配置 `AUDIT_SINK` 后每条审计事件在同一事务入队；worker 向 https 目标（可选 `sink.json` Bearer 凭据）或 syslog（RFC 5424 over TCP，facility 13）至少一次投递，载荷带事件 ID 供去重；1／5／15／60／240 分钟退避重试，5 次后进入失败队列并告警，可用 `retry_auditforward` 重排；成功投递不为自己写审计，避免自激。
+- **监控告警**（`backend/inventory/monitoring.py`、`inventory_alertstate`）：worker 每分钟检查备份过期／失败、云连接连续两次失败或超过阈值无成功、通知失败队列、审计转存滞后与失败、到期扫描停止；首次出现立即发信，未恢复按 `ALERT_SILENCE_MINUTES` 重复提醒，恢复后发恢复通知；开启、通知、失败、恢复全部写审计；收件人或渠道缺失时仍记录状态与审计。
+- **运行状态与界面**：`GET /api/v1/ops/status`（发布版本与提交、worker 心跳、备份新鲜度、审计队列与 sink 类型、告警状态、通知失败数、云连接最近成功时间），前端「通知规则」页新增运行状态卡片。
+- **运维材料**：新增 `docs/DEPLOYMENT.md`（主机前置条件、首次部署、升级与回退、备份恢复、监控告警、集中审计与密钥、网络与证书、故障处置、待公司接入事项），并修正只读容器下 `bootstrap_access --output` 的用法；README 与开发计划同步更新。
+
+## 验证与发布
+
+| 验证 | 结果与边界 |
+| --- | --- |
+| 后端 | **170 项通过**（`config`、`inventory`、`accounts`、`cloudsync`、`reminders`）。第六阶段新增 `inventory/test_auditforward.py` 20 项与 `inventory/test_monitoring.py` 16 项，覆盖：同事务入队、syslog 帧与 TCP 投递、http 状态码映射与凭据文件校验、退避与五次失败停放、`retry_auditforward` 重排、五类告警条件、静默窗口与恢复通知、运行状态接口权限；`config` 用例扩展到启动自检与密钥文件校验 |
+| 部署脚本 | 5 项通过；证书与云凭据安全处理、SMTP 配置校验、基础密钥扫描通过 |
+| 静态检查 | Ruff、Bandit、迁移差异检查、前端构建与 Prettier 全部通过；`scripts/check.sh` 新增生产编排接线断言（渲染 `deploy/compose.prod.yaml` 后校验 api 与 worker 都挂载备份状态目录） |
+| 发布制品 | `dist/release-1.0.0-rc.1.json`：api `sha256:ce9101b1…`、web `sha256:e0439995…`，提交 `2a37164`、`dirty=false`（本地构建，未推送；公司仓库接入后补 digest） |
+| 生产演练 | 隔离 Compose 项目 `domain-e2e-prod` 与 `domain-e2e-b`（后者承接恢复），全程使用候选镜像。**启动把关**：环境文件缺项与密钥文件权限过宽两类不安全配置都被拒绝启动并给出中文原因。**首次部署**：`up -d --wait` 通过，发布端口就绪检查 200，`bootstrap_access` 只在空账号集上成功，初始登录要求改密、改密后建立会话；运行状态页字段齐全（版本 `1.0.0-rc.1`、提交、worker 心跳可用、审计 sink、备份与告警）。**集中审计转存**：syslog 收集端实测收到 83 帧，帧内含事件 ID，队列 `failed=0`。**备份与恢复**：备份 104182 字节，`pg_restore --list` 校验通过；以第二套部署恢复后与源库对账一致（账号 2→2、云资产 0→0、审计 73→132）。**告警**：把备份状态改为失败后 `backup_stale` 在 75 秒内开启并记录通知错误码（演练未开通知渠道），重新备份后在 75 秒内恢复。**积压与排空**：sink 停机 150 秒期间帧数不增、队列由 2 涨到 205、最早待投 163 秒、无永久失败；sink 恢复后持续投递（90 秒内 205→88）。演练发现并修复 api 未挂载备份状态目录（见复核）。 |
+| 浏览器 | **4 项通过、3 项失败、3 项未执行**：`auth` 2/2 与 `reminders` 2/2 通过（含新增运行状态卡片断言）；`business`、`cloud`、`inventory` 三个文件各自在首个失败处停止（`maxFailures: 1`）。三处失败均来自**开发库数据漂移**，不是产品缺陷：断言描述的是「夹具＋演示数据」这一干净库的状态，而共享开发库中 `corp-test`（公司测试账号，按 `docs/ALIYUN_CONNECT.md` 建立）已有 63 条同步资产，云端台账实际显示 20 行而不是断言的 3 行，`business` 因此在等待「批量维护（3）」按钮时超时（实际选中 20 条，按钮文案 `批量维护（{{ assets.length }}）` 已核对未变）；`inventory` 断言「30 天内到期 3 条」，而演示数据按 2026-10-16 播种，13 天后只剩 `north.example`（2026-11-05）落在窗口内，实际为 1 条。要在干净库上复现 10/10，需重新播种演示数据并处理联调产生的 `corp-test` 资产；本轮未改动开发库数据。 |
+| 数据保留 | 开发库计数：账号 12、项目 8、演示记录 8、云资产 66（其中 63 条属于联调账号 `corp-test`）、续费申请 0、审计 670、待办 25。演示记录仍为 8、项目 7→8；账号、云资产与审计计数随开发联调累积。夹具脚本在运行结束时按账号前缀删除自己创建的账号与资产，故上述计数不含本轮浏览器夹具。 |
+
+## 代码复核
+
+本次由主会话对照完整 diff 复核。新增接口复用既有角色检查与近期认证；审计转存与告警均以稳定错误码记录，不写凭据、正文或地址；备份与恢复脚本中数据库口令只在容器内读取。
+
+复核与演练中修复的问题：
+
+- `django.utils.timezone.utc` 在 Django 5 已移除，syslog 帧生成改用 `datetime.UTC`（测试直接暴露）。
+- 测试辅助方法 `run` 覆盖了 `unittest.TestCase.run`，改为 `record_run`；测试内重复插入信号已入队的转存行导致唯一约束冲突，改为复用信号创建的行。
+- 监控的“从未成功同步”条件原本在任意一次失败后就告警，改为连接启用超过阈值才告警，与 PRD“连续两次失败或超过阈值无成功”一致。
+- 备份脚本保留策略的路径前缀与单测覆盖；`bootstrap_access` 在只读根文件系统下必须显式 `--output`（已写入运维手册）。
+- **审计转存的锁与只读表冲突（隔离演练发现）**：`claim`／`record_outcome` 原用 `select_for_update().select_related("event")`，PostgreSQL 会把 `FOR UPDATE` 施加到 JOIN 的每张表，而 `inventory_auditevent` 按设计已收回 UPDATE 权限，worker 以 `domain_app` 启动即报 `permission denied for table inventory_auditevent` 并反复重启，连带 `compose up --wait` 失败。审计事件不可变，已去掉 JOIN 锁；该问题已由演练复测通过。
+- **运行状态页把健康的备份报成不可读（隔离演练发现）**：只有 worker 挂载了备份状态目录，而 `/api/v1/ops/status` 由 api 提供并读取同一路径，于是生产部署下该接口恒报 `backup.state=unreadable`、`healthy=false`，运维会在状态页看到「备份异常」的假象。这也解释了演练中「告警已恢复、状态页仍不可读」的矛盾：worker 侧读取正常，`backup_stale` 告警与恢复都是真实的，只有 api 侧看不到文件。已给 api 增加与 worker 相同的只读挂载，并在 `scripts/check.sh` 增加静态断言（渲染生产编排后校验两个服务都挂载状态目录且 `BACKUP_STATE_FILE` 一致）；修复后复测状态页报 `success`／`healthy=true`／归档字节数与校验位。
+- **备份与恢复脚本会作用于错误项目**：脚本默认项目名取自编排文件，演练项目名不同，脚本会对着未运行的项目执行并给出难以定位的报错。两个脚本改为先确认 `db` 服务在运行，否则以 `PROJECT_NOT_RUNNING` 退出。
+- 演练夹具自身的缺陷同步修正，不属于产品缺陷：坏环境文件未指向自身、坏密钥目录缺文件、curl 缺 Origin 与跨网络命名空间不可达、就绪探测窗口过短、转存投递探针在改密后仍用初始口令（被服务端正确拒绝为 401）、演练数据库是宿主机目录挂载因此 `compose down -v` 不会清空。这些缺陷一度掩盖了真实问题的定位，修正后各项断言才反映实际结果。
+- 浏览器用例补充运行状态卡片断言。
+
+这是开发中的自查复核，不能替代公司独立人工代码审计或第三方等保测评。
+
+## 环境限制与说明
+
+- 演练主机总内存 1.8 GB：并发构建与多栈同时运行会触发内核 OOM（本轮曾导致镜像构建超时、容器 DNS 解析失败与浏览器进程被 OOM 杀死）。验证改为串行执行、演练栈下调内存上限，并在浏览器检查期间暂停预览的 worker。
+- 本机 shell 与 Docker 守护进程不在同一网络命名空间：容器发布的回环端口只能从守护进程视角访问，因此所有 HTTP 断言都在共享宿主网络命名空间的探针容器内执行；本机命名空间直连返回 `000`，不是部署缺陷。
+- 证书文件权限：`0600`／`0400` 会让 web 容器以 uid 101 读不到证书而反复重启（nginx 报 `cannot load certificate ... Permission denied`），必须 `0444`；该现象已写入运维手册。
+- 演练数据库位于宿主机目录挂载，`compose down -v` 不会清空；重跑演练前须清空该目录，否则 `bootstrap_access` 因账号已存在而拒绝。
+
+## 已知问题
+
+- **候选版本不能直接投用**：公司仓库与内部依赖源、正式可信证书、公司 SMTP、独立管理的集中日志平台、公司 KMS／Vault 与备份公钥均未接入，真实阿里云同步、邮件送达、集中转存送达与加密备份没有外部联调。
+- **审计转存恢复不立即清空积压**：投递失败按 1／5／15／60／240 分钟退避，sink 长时间中断后已多次失败的记录要等退避到点才会重投。演练实测 205 条积压 90 秒排空到 88 条，其余按退避节奏继续；`failed` 只在 5 次失败后出现（演练全程为 0）。运维需知悉该行为，紧急时可先修 sink 再用 `retry_auditforward` 重排。
+- **运行状态页依赖 worker 与 api 各自能看到状态目录**：本轮已修复 api 缺挂载的问题，并在 `scripts/check.sh` 增加静态断言（渲染生产编排后校验 api 与 worker 都挂载状态目录），避免同类接线问题再次静默出现。
+- **告警邮件在演练环境无法送达**（未配置公司 SMTP，`ENABLE_NOTIFICATIONS=false`）：告警状态、开启／恢复事件与通知错误码都已落库与写审计，但"收到邮件"本身未验证。
+- 主机资源受限（1.8 GB 内存）导致浏览器用例只能按文件分批执行，见环境限制一节。
+
+## 当前边界与下一步
+
+- 公司条件未具备：私有仓库与内部依赖源、正式可信证书、公司 SMTP、独立管理的集中日志平台（WORM／留存策略）、公司 KMS／Vault 与备份公钥。因此真实阿里云同步、邮件送达、集中转存送达、加密备份均未完成外部联调。
+- 生产启动自检已能拒绝不安全配置，但**候选版本仍不能直接用于生产**；独立人工代码审计、等保测评与正式投用条件另行验收。
+- 下一步（第八周）：内网受控试运行、资产对账、用户验收、运维交接与发布包准备；外部条件具备后补充真实凭据联调。
