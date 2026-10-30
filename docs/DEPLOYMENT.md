@@ -106,10 +106,10 @@ docker compose -f deploy/compose.prod.yaml exec -T api rm -f /tmp/initial_access
 
 ## 5. 日常检查
 
-- 服务状态：`docker compose -f deploy/compose.prod.yaml ps`；日志 `docker compose logs --tail=200 api worker`（JSON 结构化）。
+- 服务状态：`docker compose -f deploy/compose.prod.yaml ps`；日志 `docker compose logs --tail=200 api worker`（JSON 结构化；生产编排关闭了 gunicorn 自身的访问日志，请求路径与查询串不进日志，nginx 的访问日志同样只记方法、状态、字节数与耗时）。
 - 健康接口：`/api/health/live`（进程存活）、`/api/health/ready`（数据库可查询且已迁移）。
 - 运行状态页（域名管理员／系统管理员）：`GET /api/v1/ops/status` 与前端「通知规则」页的运行状态卡片，包含发布版本与提交、worker 心跳、备份新鲜度、审计转存队列、告警状态、通知失败数、各云连接最近成功时间。
-- 外部监控应直接探测 `web` 的 `/health` 与 `api` 的 `/api/health/ready`；worker 无独立端口，用 `ops/status` 中的心跳或在监控系统里读取容器健康状态（`checkworker` 45 秒内无心跳即不健康）。
+- 外部监控探测发布端口上的 `https://<主机>/api/health/ready`（经 nginx 到 api，同时覆盖入口与应用）。`web` 容器内 8081 端口的 `/health` 只供 Docker 健康检查使用，没有发布到宿主机，对外不可达；`https://<主机>/health` 会落到前端页面而不是健康接口，不要用它判断健康。worker 无独立端口，用 `ops/status` 中的心跳或在监控系统里读取容器健康状态（`checkworker` 45 秒内无心跳即不健康）。
 
 ## 6. 备份与恢复
 

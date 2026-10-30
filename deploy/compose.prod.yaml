@@ -161,8 +161,9 @@ services:
       - "${GUNICORN_TIMEOUT:-30}"
       - --worker-tmp-dir
       - /tmp
-      - --access-logfile
-      - "-"
+      # No gunicorn access log: it prints the full request line, query string included. The
+      # application's structured http.access logger already records method, route, status,
+      # request id and duration for every request without paths or query strings.
     depends_on:
       db-finalize: {condition: service_completed_successfully}
     volumes:

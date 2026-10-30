@@ -5,7 +5,7 @@
 ## 已实现
 
 - **生产编排**（`deploy/compose.prod.yaml`）：应用镜像按 digest 拉取，服务器不构建；数据库分离属主、迁移与运行三个身份（`db-init` 建角色、`migrate` 迁移、`db-finalize` 对既有表重授权限并限制审计表写入），运行时身份不能建库改角色；`api`／`db`／`worker` 不发布端口，`app` 网络 `internal: true`，仅 `worker` 接入 `egress`；容器只读根文件系统、`cap_drop: ALL`、`no-new-privileges`；密钥、凭据、证书从仓库外文件挂载，凭据目录缺失即报错而不是静默创建。
-- **生产入口**（`deploy/nginx.prod.conf`）：容器内 8443 提供 TLS（免特权端口），HSTS、CSP、`X-Frame-Options` 等响应头，`/api` 限速 10 r/s 突发 30，请求日志省略查询串与路径，8081 仅提供健康检查。
+- **生产入口**（`deploy/nginx.prod.conf`）：容器内 8443 提供 TLS（免特权端口），HSTS、CSP、`X-Frame-Options` 等响应头，`/api` 限速 10 r/s 突发 30（限流不再逐条写错误日志），nginx 访问日志只记方法、状态、字节数与耗时，api 侧关闭 gunicorn 访问日志、只留结构化请求记录，查询串与路径都不进日志；8081 只提供容器内健康检查，不发布到宿主机。
 - **密钥与启动自检**（`backend/config/secrets.py`、`backend/config/startup.py`）：密钥文件提供方拒绝符号链接、超限文件与写／执行位；未实现的 KMS／Vault 名称被明确拒绝而不是回落文件；`APP_ENV=production` 时校验 HTTPS、允许主机、CSRF 来源、演示开关、告警收件人格式、审计目标配置（含 `AUDIT_REQUIRE_SINK`）与必需密钥文件，任一不合规即拒绝启动并给出中文原因。
 - **发布与回退**（`scripts/release_build.sh`）：构建 api／web 镜像并打 OCI 标签，产出 `dist/release-<版本>.json`（版本、提交、是否脏树、镜像 id 与 digest、内部源参数），支持 `--push` 与 `--save-dir`（内网隔离线传输）；Dockerfile 支持 `PYTHON_IMAGE`／`NODE_IMAGE`／`NGINX_IMAGE`／`PIP_INDEX_URL`／`PIP_TRUSTED_HOST`／`NPM_REGISTRY`，依赖仍由锁文件与哈希固定；工作树不干净时拒绝构建。
 - **备份与恢复**（`scripts/backup.sh`、`scripts/restore_backup.sh`、`deploy/db/roles.sql`）：在 db 容器内以属主身份 `pg_dump`，口令不出现在宿主机命令行；归档先经 `pg_restore --list` 校验，可选公司 GPG 加密，按份数保留且失败不删旧归档；写 `last_backup.json` 供告警与运行状态页读取；恢复以迁移身份在**单事务**内 `--clean --if-exists --no-owner --exit-on-error`，失败整体回滚且服务保持停止，成功后再重授权限并 `up -d --wait` 应用更新的迁移；两个脚本在动数据库前先确认 Compose 项目里 `db` 服务在运行，项目名不符即以 `PROJECT_NOT_RUNNING` 退出。
@@ -25,6 +25,7 @@
 | 生产演练 | 隔离 Compose 项目 `domain-e2e-prod` 与 `domain-e2e-b`（后者承接恢复），全程使用候选镜像。**启动把关**：环境文件缺项与密钥文件权限过宽两类不安全配置都被拒绝启动并给出中文原因。**首次部署**：`up -d --wait` 通过，发布端口就绪检查 200，`bootstrap_access` 只在空账号集上成功，初始登录要求改密、改密后建立会话；运行状态页字段齐全（版本 `1.0.0-rc.1`、提交、worker 心跳可用、审计 sink、备份与告警）。**集中审计转存**：syslog 收集端实测收到 83 帧，帧内含事件 ID，队列 `failed=0`。**备份与恢复**：备份 104182 字节，`pg_restore --list` 校验通过；以第二套部署恢复后与源库对账一致（账号 2→2、云资产 0→0、审计 73→132）。**告警**：把备份状态改为失败后 `backup_stale` 在 75 秒内开启并记录通知错误码（演练未开通知渠道），重新备份后在 75 秒内恢复。**积压与排空**：sink 停机 150 秒期间帧数不增、队列由 2 涨到 205、最早待投 163 秒、无永久失败；sink 恢复后持续投递（90 秒内 205→88）。演练发现并修复 api 未挂载备份状态目录（见复核）。 |
 | 发布与回退 | `release_build.sh --version 1.0.0-rc.2-local --save-dir` 产出镜像与离线归档：api 230803456 字节、web 63959552 字节；`docker load` 成功且镜像 id 与清单一致（api `sha256:5ec1d4a0…`、web `sha256:d20c6eb0…`），api 镜像标签携带清单记录的提交 `2c22b19`。把 `API_IMAGE`／`WEB_IMAGE`／`RELEASE_VERSION` 指向新版本后 `up -d --wait`，`ops` 报 `1.0.0-rc.2-local` 与新提交；再指回旧版本，`ops` 报回 `1.0.0-rc.1` 与 `2a37164f`，两个方向四个服务都 healthy。交付包内除归档外还带 `SHA256SUMS` 与 `RELEASE.txt`（版本、提交、镜像 id 与装载固定步骤），已用一次性版本号复测：`sha256sum -c` 通过、两个归档可 `docker load`、来源信息与清单一致。 |
 | 转存重排 | sink 确认停机（`docker inspect` 显示 `Running=false`）后把待投行的 attempts 压到上限，下一次投递失败即进入失败队列：队列 pending 204／failed 144，`audit_backlog` 告警激活（detail `{'failed': 144}`）。恢复 sink 后执行 `retry_auditforward`，输出 `Requeued 144 audit forwarding row(s).`，随后 failed 归零、sink 帧数 4→244；运维视角 `GET /api/v1/ops/status` 报 `failed=0`、`audit_backlog` 已清除、无激活告警。重排把 attempts 归零，恢复后的积压按退避节奏清空，不会立即排空。 |
+| 生产入口 | 从探针容器经发布端口实测：ALPN 协商到 HTTP/2；`/` 与 `/api/v1/auth/session` 都带 HSTS（`max-age=31536000`）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、`Permissions-Policy` 与锁定 `frame-ancestors`／`object-src` 的 CSP；未知路径回落前端壳（200 HTML）、`/.git/config` 403、缺失静态资源 404；60 次连续 `/api` 请求 200=40、429=20，限流以 429 出现在访问日志。日志实测：nginx 访问与错误日志 0 条含路径、0 条含查询串标记；api 日志 0 条含标记、45 条结构化 `request_completed`、0 条 gunicorn 访问行（两处泄露在本轮修复，见复核）。容器内 8081 的 `/health` 返回 `ready`，该端口未发布到宿主机；其余路径按配置 404（演练只核到返回错误状态，未单独记录状态码）。 |
 | 浏览器 | **10 项通过**（隔离 QA 环境 `domain-management-qa`、独立数据库 `domain_qa`、8089 端口，按文件分批执行以适配小内存主机）：`auth` 2 项 8.9 秒、`business` 1 项 7.4 秒、`cloud` 2 项 6.8 秒、`inventory` 3 项 5.9 秒、`reminders` 2 项 14.0 秒，全部通过（含第六阶段新增的运行状态卡片断言）。同一套用例先在共享开发库上执行时 `business`／`cloud`／`inventory` 失败：开发库已累积联调账号 `corp-test` 的 63 条同步资产（云端台账显示 20 行而不是断言的 3 行），演示数据于 2026-10-16 播种、到期窗口此后漂移（「30 天内到期」只剩 1 行而不是 3 行）。干净库上 `seed_demo` 按当天生成相对到期日，断言随即成立，故失败来自开发库数据而非产品；本轮未改动开发库数据。 |
 | 数据保留 | QA 库（浏览器运行结束时）：账号 10、项目 7、演示记录 8、云资产 3、续费申请 1、审计 127、待办 2；夹具账号与资产由脚本按前缀删除，计数已回到清理后的状态。共享开发库（本轮未改动）：账号 12、项目 8、演示记录 8、云资产 66（其中 63 条属于联调账号 `corp-test`）、续费申请 0、审计 670、待办 25。 |
 
@@ -40,6 +41,9 @@
 - 备份脚本保留策略的路径前缀与单测覆盖；`bootstrap_access` 在只读根文件系统下必须显式 `--output`（已写入运维手册）。
 - **审计转存的锁与只读表冲突（隔离演练发现）**：`claim`／`record_outcome` 原用 `select_for_update().select_related("event")`，PostgreSQL 会把 `FOR UPDATE` 施加到 JOIN 的每张表，而 `inventory_auditevent` 按设计已收回 UPDATE 权限，worker 以 `domain_app` 启动即报 `permission denied for table inventory_auditevent` 并反复重启，连带 `compose up --wait` 失败。审计事件不可变，已去掉 JOIN 锁；该问题已由演练复测通过。
 - **运行状态页把健康的备份报成不可读（隔离演练发现）**：只有 worker 挂载了备份状态目录，而 `/api/v1/ops/status` 由 api 提供并读取同一路径，于是生产部署下该接口恒报 `backup.state=unreadable`、`healthy=false`，运维会在状态页看到「备份异常」的假象。这也解释了演练中「告警已恢复、状态页仍不可读」的矛盾：worker 侧读取正常，`backup_stale` 告警与恢复都是真实的，只有 api 侧看不到文件。已给 api 增加与 worker 相同的只读挂载，并在 `scripts/check.sh` 增加静态断言（渲染生产编排后校验两个服务都挂载状态目录且 `BACKUP_STATE_FILE` 一致）；修复后复测状态页报 `success`／`healthy=true`／归档字节数与校验位。
+- **限流时 nginx 把完整请求行写进错误日志（边缘演练发现）**：`limit_req` 默认以 error 级别逐条记录被限流的请求，含路径、查询串与客户端地址，与「请求日志省略查询串与路径」的设计相悖。改为 `limit_req_log_level notice`（错误日志阈值为 warn，故不再输出），限流仍以 429 出现在精简访问日志。该修复需重建 web 镜像，`1.0.0-rc.1` 的 web 镜像早于修复（见已知问题）。
+- **api 容器的 gunicorn 访问日志打印完整 URL（边缘演练发现）**：`--access-logfile -` 会记录含查询串的请求行；应用自身的结构化 `http.access` 日志已按方法、路由、状态、请求 id 与耗时记录每次请求且不含路径。生产编排去掉该参数，复测 api 日志 0 条查询串、45 条结构化记录。编排级修改，`1.0.0-rc.1` 部署即时生效。
+- **运维手册对外部监控的指引有误**：原文让外部监控探测 `web` 的 `/health`，但该端点只在容器内 8081、未发布；`https://<主机>/health` 会落到前端页面。改为探测发布端口上的 `/api/health/ready`，并说明 8081 仅供 Docker 健康检查。演练探针曾误打到本机另一个 nginx 的 8081，已改为在 web 容器内核对。
 - **备份与恢复脚本会作用于错误项目**：脚本默认项目名取自编排文件，演练项目名不同，脚本会对着未运行的项目执行并给出难以定位的报错。两个脚本改为先确认 `db` 服务在运行，否则以 `PROJECT_NOT_RUNNING` 退出。
 - 演练夹具自身的缺陷同步修正，不属于产品缺陷：坏环境文件未指向自身、坏密钥目录缺文件、curl 缺 Origin 与跨网络命名空间不可达、就绪探测窗口过短、转存投递探针在改密后仍用初始口令（被服务端正确拒绝为 401）、演练数据库是宿主机目录挂载因此 `compose down -v` 不会清空。这些缺陷一度掩盖了真实问题的定位，修正后各项断言才反映实际结果。第六至八轮演练又修正两处：脚本用了 `subprocess.run(capture_output=True)`（需 Python 3.7，本机为 3.6）导致离线归档校验少跑一段；探针连续登录触发应用自身的登录限流（`LOGIN=429`），改为直接读库核对队列，并在 HTTP 检查前清理限流窗口。
 - 浏览器用例补充运行状态卡片断言。
@@ -55,6 +59,7 @@
 
 ## 已知问题
 
+- **`1.0.0-rc.1` 的 web 镜像早于 nginx 限流日志修复**：该镜像在被限流时仍会把请求行（含路径与查询串）写入错误日志。下一次候选构建会带上修复；在此之前若部署 rc.1，需接受该日志行为或先重建 web 镜像。gunicorn 访问日志的修复在编排层，rc.1 部署即时生效。
 - **候选版本不能直接投用**：公司仓库与内部依赖源、正式可信证书、公司 SMTP、独立管理的集中日志平台、公司 KMS／Vault 与备份公钥均未接入，真实阿里云同步、邮件送达、集中转存送达与加密备份没有外部联调。
 - **审计转存恢复不立即清空积压**：投递失败按 1／5／15／60／240 分钟退避，sink 长时间中断后已多次失败的记录要等退避到点才会重投。演练实测 205 条积压 90 秒排空到 88 条，其余按退避节奏继续；`failed` 只在 5 次失败后出现（演练全程为 0）。运维需知悉该行为，紧急时可先修 sink 再用 `retry_auditforward` 重排。
 - **运行状态页依赖 worker 与 api 各自能看到状态目录**：本轮已修复 api 缺挂载的问题，并在 `scripts/check.sh` 增加静态断言（渲染生产编排后校验 api 与 worker 都挂载状态目录），避免同类接线问题再次静默出现。
