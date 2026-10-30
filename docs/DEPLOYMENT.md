@@ -64,7 +64,7 @@ sh scripts/release_build.sh --version 1.0.0-rc.1 \
   --registry registry.example.internal/domains --push --save-dir /srv/release
 ```
 
-- 脚本拒绝脏工作区（可用 `--allow-dirty` 显式覆盖并记入清单），把版本、提交、镜像 id 与 digest 写入 `dist/release-<version>.json`；`--push` 后清单里的 digest 就是 `env` 文件要固定引用的值；`--save-dir` 为内网隔离线传输生成 `docker save` 归档。
+- 脚本拒绝脏工作区（可用 `--allow-dirty` 显式覆盖并记入清单），把版本、提交、镜像 id 与 digest 写入 `dist/release-<version>.json`；`--push` 后清单里的 digest 就是 `env` 文件要固定引用的值；`--save-dir` 为内网隔离线传输生成 `docker save` 归档，并同时写入 `SHA256SUMS`（到达后先 `sha256sum -c SHA256SUMS`）与 `RELEASE.txt`（版本、提交、镜像 id 与装载固定步骤），便于随包交付与核对。
 - **内部依赖源**通过环境变量传入，Dockerfile 已支持：
 
 | 变量 | 作用 |

@@ -8,6 +8,9 @@
 # and pins them in the deployment env file. Pinning by digest is what makes a rollback exact —
 # point API_IMAGE/WEB_IMAGE at the previous release's digests and run compose up -d.
 #
+# --save-dir writes docker save archives together with SHA256SUMS and RELEASE.txt, so an air-gapped
+# package can be verified and applied on arrival without the sender relaying anything by hand.
+#
 # Internal dependency sources are forwarded from the environment, so the same script works against
 # an internal mirror or an air-gapped builder:
 #   PYTHON_IMAGE, NODE_IMAGE, NGINX_IMAGE   base images from an internal registry mirror
@@ -133,17 +136,45 @@ if [ "$PUSH" = yes ]; then
   WEB_DIGEST=$(docker image inspect --format '{{index .RepoDigests 0}}' "$WEB_TAG")
 fi
 
+# Image ids are needed by the manifest and by the package provenance file alike.
+API_ID=$(docker image inspect --format '{{.Id}}' "$API_TAG")
+WEB_ID=$(docker image inspect --format '{{.Id}}' "$WEB_TAG")
+
 if [ -n "$SAVE_DIR" ]; then
   mkdir -p "$SAVE_DIR"
   echo "release_build: saving image archives for air-gapped transfer"
-  docker save -o "$SAVE_DIR/domain-management-api-$VERSION.tar" "$API_TAG"
-  docker save -o "$SAVE_DIR/domain-management-web-$VERSION.tar" "$WEB_TAG"
+  API_ARCHIVE="domain-management-api-$VERSION.tar"
+  WEB_ARCHIVE="domain-management-web-$VERSION.tar"
+  docker save -o "$SAVE_DIR/$API_ARCHIVE" "$API_TAG"
+  docker save -o "$SAVE_DIR/$WEB_ARCHIVE" "$WEB_TAG"
+  # A hand-carried package has to be verifiable and self-describing when it arrives, so it carries
+  # its own checksums and provenance instead of relying on the sender to pass them along.
+  (cd "$SAVE_DIR" && sha256sum "$API_ARCHIVE" "$WEB_ARCHIVE" >SHA256SUMS)
+  cat >"$SAVE_DIR/RELEASE.txt" <<EOF
+domain-management $VERSION ($([ "$DIRTY" = yes ] && echo "dirty tree" || echo "clean tree"))
+
+commit:  $COMMIT
+created: $CREATED
+api:     $API_TAG
+         $API_ID
+web:     $WEB_TAG
+         $WEB_ID
+
+Load and pin on the target host:
+  docker load -i $API_ARCHIVE
+  docker load -i $WEB_ARCHIVE
+  set API_IMAGE / WEB_IMAGE to the tags above in the deployment env, with
+  RELEASE_VERSION=$VERSION and RELEASE_COMMIT=$COMMIT
+  docker compose -f deploy/compose.prod.yaml --env-file <env> up -d --wait
+
+Verify the archives before loading them:  sha256sum -c SHA256SUMS
+When a company registry is available, publish with --registry ... --push and pin the resulting
+digests instead; this package is for deployments that have none.
+EOF
 fi
 
 mkdir -p dist
 DIST_FILE="dist/release-$VERSION.json"
-API_ID=$(docker image inspect --format '{{.Id}}' "$API_TAG")
-WEB_ID=$(docker image inspect --format '{{.Id}}' "$WEB_TAG")
 RELEASE_VERSION=$VERSION RELEASE_COMMIT=$COMMIT RELEASE_DIRTY=$DIRTY RELEASE_CREATED=$CREATED \
   API_TAG=$API_TAG API_ID=$API_ID API_DIGEST=$API_DIGEST \
   WEB_TAG=$WEB_TAG WEB_ID=$WEB_ID WEB_DIGEST=$WEB_DIGEST \
