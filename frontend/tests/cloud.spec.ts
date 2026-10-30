@@ -30,13 +30,16 @@ test("cloud inventory distinguishes unknown and stale data and shows failed sync
     fullPage: true,
   });
   await page.getByRole("link", { name: "云账号与同步", exact: true }).click();
+  // A shared database may hold other connections, so every check below is scoped to the
+  // fixture's own row instead of assuming it is the only one on the page.
+  const connection = page.getByRole("row", { name: "浏览器测试云连接" });
+  await expect(connection).toBeVisible();
   await expect(
-    page.getByText("浏览器测试云连接", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "立即同步", exact: true }),
+    connection.getByRole("button", { name: "立即同步", exact: true }),
   ).toBeDisabled();
-  await page.getByRole("button", { name: "最近记录", exact: true }).click();
+  await connection
+    .getByRole("button", { name: "最近记录", exact: true })
+    .click();
   await expect(page.getByRole("dialog")).toContainText("失败");
   await expect(page.getByRole("dialog")).toContainText("阿里云请求超时");
 });
