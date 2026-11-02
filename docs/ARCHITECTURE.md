@@ -98,3 +98,14 @@ REST API 全局默认要求密码登录，`/demo/` 接口同时要求开发／�
 - 到期周期：同步提交观察到 `expires_on` 变化时，在同一事务内关闭旧周期待办（`cycle_rolled`）；到期变为未知时关闭（`expiry_unknown`）；新周期重新计算提醒。
 - 通知边界：SMTP 配置位于仓库外 `.secrets/notify_channels/smtp.json`，仅 worker 挂载（`/run/notify_credentials`），读取拒绝符号链接、超限文件与多余字段；仅接受 `ssl`／`starttls`，使用系统 CA 强制校验；失败按 1／5／15／60／240 分钟退避，5 次后进入失败队列；发送中断的任务标记失败、不自动重试以免重复送达。P0 不接受通知端回调，邮件不含免登录审批链接。
 - 收件人解析：负责人资格有效且账号有邮箱时发送给本人，否则并入管理员收件人列表；管理员列表为空时事件保持未关联，配置后由后续扫描补发。邮件默认只发送数量与登录链接，域名明细需显式开启。
+
+## 第六阶段生产运行与运维边界
+
+- 编排（`deploy/compose.prod.yaml`）：镜像按 digest 固定，服务器不构建。数据库三身份：引导属主只供运维工具（备份）使用，迁移身份拥有 schema 并执行迁移，运行身份只有表级 DML；审计表对运行身份收回 UPDATE／DELETE／TRUNCATE，`db-finalize` 每次启动重授权。`api`／`db`／`worker` 不发布端口，`app` 网络为 `internal`，只有 `worker` 接入 `egress` 做出站（云同步、SMTP、审计转存）。容器只读根文件系统、`cap_drop ALL`、`no-new-privileges`；密钥、凭据、证书与备份状态目录均为仓库外只读挂载，缺目录即报错而不是静默创建。
+- 启动把关（`config/startup.py`）：`APP_ENV=production` 下校验 HTTPS、显式允许主机、https CSRF 来源、演示开关关闭、告警收件人格式、审计目标（`AUDIT_REQUIRE_SINK`）与密钥文件（绝对路径、常规文件、无写执行位、不超过 4 KB），任一不合规即拒绝启动并给出中文原因。
+- 入口（`deploy/nginx.prod.conf`）：容器内 8443 终止 TLS（TLS 1.2／1.3，HTTP/2），HSTS、CSP、`X-Frame-Options DENY` 等响应头对静态页与 `/api` 一致生效；`/api` 限速 10 r/s 突发 30，限流不逐条写错误日志；访问日志只记方法、状态、字节数与耗时；8081 的 `/health` 只供容器健康检查，不发布。api 侧关闭 gunicorn 访问日志，只保留结构化 `http.access`（方法、路由、状态、请求 id、耗时），路径与查询串不进任何日志。
+- 集中审计转存（`inventory/auditforward.py`）：每条审计事件在同一事务写入 `AuditForward` 队列；worker 以 `select_for_update(skip_locked)` 领取（不 JOIN 审计表，审计表对运行身份不可更新），向 https 或 syslog（RFC 5424 over TCP）至少一次投递，载荷带事件 id 供去重；失败按 1／5／15／60／240 分钟退避，5 次后停放为 `failed` 并触发 `audit_backlog` 告警，`retry_auditforward` 重排；成功投递不写审计，避免自激。
+- 监控告警（`inventory/monitoring.py`）：worker 每分钟评估备份新鲜度、云同步连续失败或长期无成功、通知失败队列、审计积压、扫描停摆五类条件，状态持久化在 `AlertState`；首次激活即通知，静默窗口内不重复，恢复时发恢复通知，开启／通知失败／恢复都写审计；通知渠道缺失时仍记录状态与审计。
+- 运行状态（`GET /api/v1/ops/status`，云运维角色）：发布版本与提交、worker 心跳、备份状态（api 与 worker 读取同一只读挂载）、审计队列、告警、通知失败数、各连接最近成功时间。
+- 备份与恢复（`scripts/backup.sh`、`scripts/restore_backup.sh`）：以属主身份在 db 容器内 `pg_dump`，口令不出现在宿主机命令行；归档先经 `pg_restore --list` 校验，可选 GPG 加密，按份数保留且失败不删旧归档，状态文件供告警与状态页读取。恢复以迁移身份单事务 `--clean --if-exists --no-owner`，失败整体回滚，随后重授权并应用更新的迁移；两个脚本在目标项目未运行时拒绝执行。
+- 发布与回退（`scripts/release_build.sh`）：拒绝脏工作树，产出带 OCI 标签的镜像与 `dist/release-<版本>.json` 清单；`--save-dir` 生成离线归档及 `SHA256SUMS`／`RELEASE.txt`。升级与回退都是把 `API_IMAGE`／`WEB_IMAGE`／`RELEASE_VERSION`／`RELEASE_COMMIT` 指向目标清单后 `up -d --wait`；数据库迁移不自动回滚，含不可逆迁移的回退需先从备份恢复。
