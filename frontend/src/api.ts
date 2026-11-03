@@ -43,6 +43,7 @@ export interface User {
   must_change_password: boolean;
   can_read_assets: boolean;
   can_manage_cloud: boolean;
+  demo_enabled: boolean;
 }
 
 export interface CloudAsset {

@@ -83,8 +83,10 @@ else:
                 must_change_password=name == "login",
             )
             data["accounts"][name] = {"username": username, "password": password}
-        project = Project.objects.order_by("name").first()
-        other = Project.objects.exclude(pk=project.pk).first()
+        # The fixture brings its own projects instead of borrowing seed_demo's: production-shaped
+        # stacks carry no demo data, and the browser checks must still run against them.
+        project, _ = Project.objects.get_or_create(name=prefix + "项目一")
+        other, _ = Project.objects.get_or_create(name=prefix + "项目二")
         cloud = CloudAccount.objects.create(
             slug=prefix + "cloud",
             name="浏览器测试云连接",

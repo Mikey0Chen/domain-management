@@ -338,3 +338,23 @@ class AccessTests(TransactionTestCase):
         call_command("prune_auth_throttles", stdout=io.StringIO())
         self.assertFalse(AuthThrottle.objects.filter(pk="old").exists())
         self.assertTrue(AuthThrottle.objects.filter(pk="new").exists())
+
+
+@override_settings(ENABLE_DEMO=True, APP_ENV="test")
+class SessionDemoFlagTests(TransactionTestCase):
+    """The client picks its landing page from this flag, so it must track the settings."""
+
+    def setUp(self):
+        self.user, self.password, _ = create_test_user(username="flag-user")
+        self.client = Client(enforce_csrf_checks=True)
+        verified_session(self.client, self.user)
+
+    def flag(self):
+        return self.client.get("/api/v1/auth/session", secure=True).json()["user"]["demo_enabled"]
+
+    def test_demo_flag_follows_settings(self):
+        self.assertTrue(self.flag())
+        with override_settings(ENABLE_DEMO=False):
+            self.assertFalse(self.flag())
+        with override_settings(APP_ENV="production"):
+            self.assertFalse(self.flag())

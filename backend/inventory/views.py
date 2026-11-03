@@ -4,6 +4,7 @@ from accounts.audit import record
 from accounts.permissions import CanReadAssets, scoped_domains
 from cloudsync.models import CloudAccount
 from cloudsync.views import CloudOperator
+from config.features import demo_available
 from django.conf import settings
 from django.db import connection
 from django.db.models import Q
@@ -45,7 +46,7 @@ class DemoOnlyView(APIView):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not settings.ENABLE_DEMO or settings.APP_ENV not in {"development", "test"}:
+        if not demo_available():
             raise NotFound()
 
     def record_access(self, request, action, object_id=""):

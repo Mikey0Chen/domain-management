@@ -2,6 +2,7 @@ import hmac
 import secrets
 from datetime import timedelta
 
+from config.features import demo_available
 from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -45,6 +46,9 @@ def user_payload(user):
         "can_read_assets": profile.role in ASSET_ROLES,
         "can_manage_cloud": profile.role == "system_admin"
         or (profile.role == "domain_admin" and profile.all_projects),
+        # Demo records are a development and test convenience that production refuses at
+        # startup; the client uses this to keep the demo pages out of navigation and landing.
+        "demo_enabled": demo_available(),
     }
 
 

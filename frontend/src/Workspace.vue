@@ -24,7 +24,9 @@ function openCloud() {
 }
 const tab = ref(
   props.user.can_read_assets
-    ? "inventory"
+    ? props.user.demo_enabled
+      ? "inventory"
+      : "cloud"
     : props.user.role === "security_admin"
       ? "accounts"
       : props.user.can_manage_cloud
@@ -216,11 +218,17 @@ onBeforeUnmount(() => {
       <p class="nav-label">工作空间</p>
       <nav aria-label="主导航">
         <template v-if="user.can_read_assets"
-          ><a href="#overview" @click="tab = 'inventory'"
+          ><a
+            v-if="user.demo_enabled"
+            href="#overview"
+            @click="tab = 'inventory'"
             ><span aria-hidden="true">◫</span>资产总览</a
           >
           <a href="#todos" @click="tab = 'todos'">我的待办</a>
-          <a href="#inventory" @click="tab = 'inventory'"
+          <a
+            v-if="user.demo_enabled"
+            href="#inventory"
+            @click="tab = 'inventory'"
             ><span aria-hidden="true">≡</span>域名台账</a
           >
           <a href="#cloud-assets" @click="openCloud">云端台账</a
@@ -264,7 +272,11 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <div class="content">
-        <template v-if="tab === 'inventory' && user.can_read_assets">
+        <template
+          v-if="
+            tab === 'inventory' && user.can_read_assets && user.demo_enabled
+          "
+        >
           <section id="overview" aria-labelledby="page-title">
             <div class="page-heading">
               <div>
