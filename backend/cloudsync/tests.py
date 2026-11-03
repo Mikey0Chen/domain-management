@@ -1,3 +1,4 @@
+import io
 import json
 import secrets
 import tempfile
@@ -9,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from accounts.models import ProjectGrant
 from accounts.test_helpers import create_test_user, verified_session
+from django.core.management import call_command
 from django.db import DatabaseError, close_old_connections, connections
 from django.test import Client, SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
@@ -336,3 +338,51 @@ class CloudAccessTests(TransactionTestCase):
             self.assertEqual(
                 self.client.post(f"/api/v1/cloud/accounts/{self.account.pk}/runs").status_code, 403
             )
+
+
+class ProviderFieldTests(TransactionTestCase):
+    """A connection names its vendor; everything downstream of the snapshot stays vendor-neutral."""
+
+    def test_register_cloud_records_the_vendor_and_defaults_to_aliyun(self):
+        project = Project.objects.create(name="Vendor project")
+        call_command(
+            "register_cloud",
+            "ali-one",
+            "--name",
+            "A",
+            "--project",
+            project.name,
+            stdout=io.StringIO(),
+        )
+        call_command(
+            "register_cloud",
+            "tc-one",
+            "--name",
+            "T",
+            "--project",
+            project.name,
+            "--provider",
+            "tencent",
+            stdout=io.StringIO(),
+        )
+        self.assertEqual(CloudAccount.objects.get(slug="ali-one").provider, "aliyun")
+        tencent = CloudAccount.objects.get(slug="tc-one")
+        self.assertEqual((tencent.provider, tencent.get_provider_display()), ("tencent", "腾讯云"))
+        event = AuditEvent.objects.get(action="cloud.account_registered", object_id=str(tencent.pk))
+        self.assertEqual(event.changes["provider"], "tencent")
+
+    def test_connection_payloads_expose_the_vendor(self):
+        project = Project.objects.create(name="Vendor project")
+        CloudAccount.objects.create(
+            slug="tc-two", name="腾讯测试", provider="tencent", default_project=project
+        )
+        user, _, _ = create_test_user(username="vendor-admin", role="system_admin")
+        client = Client(enforce_csrf_checks=True)
+        verified_session(client, user)
+        accounts = client.get("/api/v1/cloud/accounts", secure=True).json()["results"]
+        self.assertEqual(
+            [(item["provider"], item["provider_label"]) for item in accounts],
+            [("tencent", "腾讯云")],
+        )
+        ops = client.get("/api/v1/ops/status", secure=True).json()["sync"]["accounts"]
+        self.assertEqual(ops[0]["provider_label"], "腾讯云")

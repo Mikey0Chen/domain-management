@@ -41,7 +41,7 @@ test("cloud inventory distinguishes unknown and stale data and shows failed sync
     .getByRole("button", { name: "最近记录", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toContainText("失败");
-  await expect(page.getByRole("dialog")).toContainText("阿里云请求超时");
+  await expect(page.getByRole("dialog")).toContainText("云厂商请求超时");
 });
 
 test("project owner sees only granted cloud assets and cannot enumerate connections", async ({

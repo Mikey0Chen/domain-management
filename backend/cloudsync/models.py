@@ -7,11 +7,16 @@ from django.utils import timezone
 
 
 class CloudAccount(models.Model):
+    # One connection reads one vendor's domain registrations; the vendor decides which client
+    # and credential schema the worker uses. Assets, reminders and renewals stay vendor-neutral.
+    PROVIDERS = [("aliyun", "阿里云"), ("tencent", "腾讯云")]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     slug = models.CharField(
         max_length=40, unique=True, validators=[RegexValidator(r"^[a-z0-9-]+$")]
     )
     name = models.CharField(max_length=80)
+    provider = models.CharField(max_length=16, choices=PROVIDERS, default="aliyun")
     default_project = models.ForeignKey("inventory.Project", on_delete=models.PROTECT)
     enabled = models.BooleanField(default=False)
     next_sync_at = models.DateTimeField(default=timezone.now)

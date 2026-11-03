@@ -14,6 +14,8 @@ interface Run {
 interface Connection {
   id: string;
   name: string;
+  provider: string;
+  provider_label: string;
   enabled: boolean;
   default_project: string;
   last_success_at: string | null;
@@ -157,7 +159,9 @@ onBeforeUnmount(() => {
             <tr v-for="account in accounts" :key="account.id">
               <td>
                 <strong>{{ account.name }}</strong>
-                <p class="purpose">{{ account.default_project }}</p>
+                <p class="purpose">
+                  {{ account.provider_label }} · {{ account.default_project }}
+                </p>
                 <span v-if="!account.enabled" class="unassigned"
                   >连接已停用</span
                 >

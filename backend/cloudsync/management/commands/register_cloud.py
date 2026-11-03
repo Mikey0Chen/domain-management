@@ -8,12 +8,18 @@ from cloudsync.models import CloudAccount
 
 
 class Command(BaseCommand):
-    help = "Register a read-only Aliyun connection; configure credentials separately on the worker."
+    help = "Register a read-only cloud connection; configure credentials separately on the worker."
 
     def add_arguments(self, parser):
         parser.add_argument("slug")
         parser.add_argument("--name", required=True)
         parser.add_argument("--project", required=True)
+        parser.add_argument(
+            "--provider",
+            choices=[key for key, _ in CloudAccount.PROVIDERS],
+            default="aliyun",
+            help="Cloud vendor the connection reads from (default: aliyun).",
+        )
         parser.add_argument("--enable", action="store_true")
 
     def handle(self, *args, **options):
@@ -30,6 +36,7 @@ class Command(BaseCommand):
             account = CloudAccount.objects.create(
                 slug=options["slug"],
                 name=options["name"],
+                provider=options["provider"],
                 default_project=project,
                 enabled=options["enable"],
             )
@@ -38,7 +45,11 @@ class Command(BaseCommand):
                 action="cloud.account_registered",
                 object_type="cloud_account",
                 object_id=str(account.pk),
-                changes={"enabled": account.enabled, "project_id": str(project.pk)},
+                changes={
+                    "enabled": account.enabled,
+                    "project_id": str(project.pk),
+                    "provider": account.provider,
+                },
             )
         self.stdout.write(
             "Connection registered. Credentials must be configured on the worker only."

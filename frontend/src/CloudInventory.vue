@@ -158,7 +158,7 @@ onBeforeUnmount(() => {
       <div>
         <p class="eyebrow">CLOUD INVENTORY</p>
         <h1 id="cloud-title">云端域名台账</h1>
-        <p class="subtitle">查看授权范围内的阿里云注册信息与业务归属。</p>
+        <p class="subtitle">查看授权范围内的云端注册信息与业务归属。</p>
       </div>
       <button class="primary" :disabled="loading" @click="load">
         刷新台账

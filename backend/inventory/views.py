@@ -165,6 +165,8 @@ class OpsStatus(APIView):
                     "accounts": [
                         {
                             "slug": account.slug,
+                            "provider": account.provider,
+                            "provider_label": account.get_provider_display(),
                             "enabled": account.enabled,
                             "last_success_at": account.last_success_at,
                         }

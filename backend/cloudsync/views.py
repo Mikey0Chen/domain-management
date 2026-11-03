@@ -171,6 +171,8 @@ class AccountsView(APIView):
                 {
                     "id": account.pk,
                     "name": account.name,
+                    "provider": account.provider,
+                    "provider_label": account.get_provider_display(),
                     "enabled": account.enabled,
                     "default_project": account.default_project.name,
                     "last_success_at": account.last_success_at,
