@@ -34,6 +34,10 @@ test("cloud inventory distinguishes unknown and stale data and shows failed sync
   // fixture's own row instead of assuming it is the only one on the page.
   const connection = page.getByRole("row", { name: "浏览器测试云连接" });
   await expect(connection).toBeVisible();
+  await expect(connection).toContainText("阿里云");
+  await expect(
+    page.getByRole("row", { name: "浏览器测试腾讯云连接" }),
+  ).toContainText("腾讯云");
   await expect(
     connection.getByRole("button", { name: "立即同步", exact: true }),
   ).toBeDisabled();

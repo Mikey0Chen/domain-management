@@ -109,3 +109,10 @@ REST API 全局默认要求密码登录，`/demo/` 接口同时要求开发／�
 - 运行状态（`GET /api/v1/ops/status`，云运维角色）：发布版本与提交、worker 心跳、备份状态（api 与 worker 读取同一只读挂载）、审计队列、告警、通知失败数、各连接最近成功时间。
 - 备份与恢复（`scripts/backup.sh`、`scripts/restore_backup.sh`）：以属主身份在 db 容器内 `pg_dump`，口令不出现在宿主机命令行；归档先经 `pg_restore --list` 校验，可选 GPG 加密，按份数保留且失败不删旧归档，状态文件供告警与状态页读取。恢复以迁移身份单事务 `--clean --if-exists --no-owner`，失败整体回滚，随后重授权并应用更新的迁移；两个脚本在目标项目未运行时拒绝执行。
 - 发布与回退（`scripts/release_build.sh`）：拒绝脏工作树，产出带 OCI 标签的镜像与 `dist/release-<版本>.json` 清单；`--save-dir` 生成离线归档及 `SHA256SUMS`／`RELEASE.txt`。升级与回退都是把 `API_IMAGE`／`WEB_IMAGE`／`RELEASE_VERSION`／`RELEASE_COMMIT` 指向目标清单后 `up -d --wait`；数据库迁移不自动回滚，含不可逆迁移的回退需先从备份恢复。
+
+## 多云连接
+
+- `CloudAccount.provider`（`aliyun`／`tencent`）决定 worker 使用哪个客户端与哪套凭据键名；`cloudsync/service.py::provider_for` 按连接登记的厂商构造客户端。
+- 每个厂商客户端把自己的响应结构转换为中性的 `Page`（观察行、总数、是否还有下一页、请求 id），`snapshot()` 只做通用校验（总数一致、去重、上限、`more` 与空页矛盾）。阿里云客户端用官方 SDK；腾讯云客户端用标准库实现 TC3 签名并直接调用 `DescribeDomainNameList`，签名算法以官方 SDK 的逐字转写作为测试基准。
+- 凭据文件按厂商校验键名（阿里云 `access_key_id`／`access_key_secret`／`security_token`，腾讯云 `secret_id`／`secret_key`／`token`），其余限制（非符号链接、常规文件、大小与长度）相同；错误码只记录允许的类别，不复制厂商原始错误文本。
+- 资产、到期提醒、续费申请与审计都挂在中性的资产行上，不区分厂商；同一域名在两个厂商都出现时两行都显示并标"同名待核实"，不自动合并。

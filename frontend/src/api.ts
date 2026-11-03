@@ -50,6 +50,9 @@ export interface CloudAsset {
   id: string;
   name: string;
   account: string;
+  provider: string;
+  provider_label: string;
+  duplicate_name: boolean;
   project: string;
   project_id: string;
   owner: string;

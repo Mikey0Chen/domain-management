@@ -130,6 +130,14 @@ else:
             error_code="provider_unavailable",
             finished_at=timezone.now(),
         )
+        # A second vendor with no assets: the connections page must label each vendor without
+        # changing the asset counts the other specs assert.
+        CloudAccount.objects.create(
+            slug=prefix + "tencent",
+            name="浏览器测试腾讯云连接",
+            provider="tencent",
+            default_project=project,
+        )
         ProjectGrant.objects.create(
             user=get_user_model().objects.get(username=prefix + "cloudreader"), project=project
         )

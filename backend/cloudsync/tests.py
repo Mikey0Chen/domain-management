@@ -17,7 +17,14 @@ from django.utils import timezone
 from inventory.models import AuditEvent, Project
 
 from .models import CloudAccount, DomainAsset, SyncRun
-from .provider import AliyunDomains, SyncError, observation, read_credentials, snapshot
+from .provider import (
+    AliyunDomains,
+    SyncError,
+    observation,
+    parse_aliyun_page,
+    read_credentials,
+    snapshot,
+)
 from .service import claim, commit_snapshot, run_next
 
 
@@ -41,8 +48,18 @@ def response(rows, total=None, more=False):
 
 
 def source(*bodies):
+    # Bodies are raw Aliyun responses or exceptions. Parsing happens inside page(), so malformed
+    # bodies surface through snapshot() exactly as they would from the real client.
+    queue = list(bodies)
+
+    def page(number, pulse):
+        body = queue.pop(0)
+        if isinstance(body, Exception):
+            raise body
+        return parse_aliyun_page(body)
+
     provider = Mock()
-    provider.page.side_effect = bodies
+    provider.page.side_effect = page
     return provider
 
 
@@ -112,7 +129,7 @@ class ProviderTests(SimpleTestCase):
         with patch.object(
             provider.client, "call_api", return_value={"statusCode": 200, "body": response([raw()])}
         ) as call:
-            body = provider.page(1, Mock())
+            page = provider.page(1, Mock())
         params, request, runtime = call.call_args.args
         self.assertEqual(params.action, "QueryDomainList")
         self.assertEqual(params.protocol, "HTTPS")
@@ -120,7 +137,7 @@ class ProviderTests(SimpleTestCase):
         self.assertFalse(runtime.ignore_ssl)
         self.assertFalse(runtime.autoretry)
         self.assertEqual(provider.client._endpoint, "domain.aliyuncs.com")
-        self.assertEqual(body["Data"]["Domain"][0]["DomainName"], "alpha.example")
+        self.assertEqual(page.rows[0].name, "alpha.example")
 
     def test_sdk_throttling_retries_are_bounded_and_errors_do_not_echo_secrets(self):
         key = secrets.token_urlsafe(24)
@@ -386,3 +403,39 @@ class ProviderFieldTests(TransactionTestCase):
         )
         ops = client.get("/api/v1/ops/status", secure=True).json()["sync"]["accounts"]
         self.assertEqual(ops[0]["provider_label"], "腾讯云")
+
+
+class DuplicateNameTests(TransactionTestCase):
+    def test_same_name_under_two_vendors_is_flagged_not_merged(self):
+        project = Project.objects.create(name="Vendor project")
+        aliyun = CloudAccount.objects.create(
+            slug="ali-dup", name="阿里", provider="aliyun", default_project=project
+        )
+        tencent = CloudAccount.objects.create(
+            slug="tc-dup", name="腾讯", provider="tencent", default_project=project
+        )
+        now = timezone.now()
+        for account, name in (
+            (aliyun, "shared.example"),
+            (tencent, "shared.example"),
+            (tencent, "only-tencent.example"),
+        ):
+            DomainAsset.objects.create(
+                account=account, project_scope=project, name=name, last_seen_at=now
+            )
+        user, _, _ = create_test_user(username="dup-admin")
+        client = Client(enforce_csrf_checks=True)
+        verified_session(client, user)
+        rows = client.get("/api/v1/cloud/assets", secure=True).json()["results"]
+        flags = {(row["name"], row["provider_label"]): row["duplicate_name"] for row in rows}
+        self.assertEqual(
+            flags,
+            {
+                ("shared.example", "阿里云"): True,
+                ("shared.example", "腾讯云"): True,
+                ("only-tencent.example", "腾讯云"): False,
+            },
+        )
+        shared = DomainAsset.objects.get(account=tencent, name="shared.example")
+        detail = client.get(f"/api/v1/cloud/assets/{shared.pk}", secure=True).json()["result"]
+        self.assertTrue(detail["duplicate_name"])

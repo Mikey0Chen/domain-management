@@ -3,7 +3,7 @@ from datetime import timedelta
 from accounts.audit import record
 from accounts.permissions import CanReadAssets, scoped_domains
 from django.conf import settings
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -43,11 +43,16 @@ class Query(serializers.Serializer):
     tag = serializers.CharField(default="", allow_blank=True, max_length=32)
 
 
-def asset_payload(item):
+def asset_payload(item, duplicate=False):
     return {
         "id": item.pk,
         "name": item.name,
         "account": item.account.name,
+        "provider": item.account.provider,
+        "provider_label": item.account.get_provider_display(),
+        # The same name registered under more than one connection is shown twice and flagged for
+        # review rather than merged; a transfer in progress or a stale listing looks exactly so.
+        "duplicate_name": duplicate,
         "project": item.project_scope.name,
         "owner": item.owner,
         "purpose": item.purpose,
@@ -112,6 +117,14 @@ def filtered_assets(user, values):
     return items, counts
 
 
+def duplicate_names(user):
+    """Names registered under more than one connection, within what the user may see."""
+    scoped = scoped_domains(user, DomainAsset.objects.all())
+    return set(
+        scoped.values("name").annotate(n=Count("id")).filter(n__gt=1).values_list("name", flat=True)
+    )
+
+
 class AssetsView(APIView):
     permission_classes = [CanReadAssets]
 
@@ -120,13 +133,16 @@ class AssetsView(APIView):
         values.is_valid(raise_exception=True)
         values = values.validated_data
         items, counts = filtered_assets(request.user, values)
+        duplicates = duplicate_names(request.user)
         offset = (values["page"] - 1) * 20
         data = {
-            "source": "aliyun",
+            "source": "cloud",
             "count": items.count(),
             "page": values["page"],
             "overview": counts,
-            "results": [asset_payload(item) for item in items[offset : offset + 20]],
+            "results": [
+                asset_payload(item, item.name in duplicates) for item in items[offset : offset + 20]
+            ],
         }
         record(request, "cloud.assets.list", object_type="domain_asset")
         return Response(data)
@@ -142,9 +158,9 @@ class AssetView(APIView):
             ),
             pk=pk,
         )
-        data = asset_payload(item)
+        data = asset_payload(item, item.name in duplicate_names(request.user))
         record(request, "cloud.assets.detail", object_type="domain_asset", object_id=pk)
-        return Response({"result": data, "source": "aliyun"})
+        return Response({"result": data, "source": "cloud"})
 
 
 def run_payload(run):

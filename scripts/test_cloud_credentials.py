@@ -45,3 +45,26 @@ class CredentialSetupTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 configure_cloud_credentials.main()
             prompt.assert_not_called()
+
+    def test_tencent_provider_writes_its_own_key_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            directory = root / ".secrets" / "cloud_accounts"
+            directory.mkdir(parents=True)
+            key, token = secrets.token_urlsafe(24), secrets.token_urlsafe(32)
+            output = io.StringIO()
+            with (
+                patch.object(configure_cloud_credentials, "ROOT", root),
+                patch(
+                    "sys.argv",
+                    ["configure_cloud_credentials.py", "tc", "--provider", "tencent"],
+                ),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("getpass.getpass", side_effect=["AKID" + key, key, token]),
+                contextlib.redirect_stdout(output),
+            ):
+                configure_cloud_credentials.main()
+            data = json.loads((directory / "tc.json").read_text())
+            self.assertEqual(set(data), {"secret_id", "secret_key", "token"})
+            self.assertEqual((data["secret_key"], data["token"]), (key, token))
+            self.assertNotIn(key, output.getvalue())

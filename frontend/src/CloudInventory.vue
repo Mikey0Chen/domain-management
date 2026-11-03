@@ -297,7 +297,12 @@ onBeforeUnmount(() => {
                 <button class="domain-link" @click="detail(item)">
                   {{ item.name }}
                 </button>
-                <p class="purpose">{{ item.account }}</p>
+                <p class="purpose">
+                  {{ item.provider_label }} · {{ item.account }}
+                </p>
+                <span v-if="item.duplicate_name" class="unassigned"
+                  >同名待核实</span
+                >
               </td>
               <td>
                 {{ item.project }}

@@ -11,11 +11,30 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Per vendor: the two required keys with their prompts, then the optional temporary-credential key.
+PROVIDERS = {
+    "aliyun": (
+        ("access_key_id", "AccessKey ID（不回显）: "),
+        ("access_key_secret", "AccessKey Secret（不回显）: "),
+        ("security_token", "STS SecurityToken（使用临时身份时填写，否则直接回车）: "),
+    ),
+    "tencent": (
+        ("secret_id", "SecretId（不回显）: "),
+        ("secret_key", "SecretKey（不回显）: "),
+        ("token", "临时凭据 Token（使用临时身份时填写，否则直接回车）: "),
+    ),
+}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("slug")
+    parser.add_argument(
+        "--provider",
+        choices=sorted(PROVIDERS),
+        default="aliyun",
+        help="Cloud vendor the connection was registered with (default: aliyun).",
+    )
     parser.add_argument(
         "--replace", action="store_true", help="Replace an existing credential file."
     )
@@ -32,17 +51,17 @@ def main():
     path = directory / (args.slug + ".json")
     if path.is_symlink() or (path.exists() and not args.replace):
         raise SystemExit("Existing file preserved. Use --replace only for an intended rotation.")
-    data = {
-        "access_key_id": getpass.getpass("AccessKey ID（不回显）: "),
-        "access_key_secret": getpass.getpass("AccessKey Secret（不回显）: "),
-    }
-    token = getpass.getpass("STS SecurityToken（使用临时身份时填写，否则直接回车）: ")
+    (id_key, id_prompt), (secret_key, secret_prompt), (token_key, token_prompt) = PROVIDERS[
+        args.provider
+    ]
+    data = {id_key: getpass.getpass(id_prompt), secret_key: getpass.getpass(secret_prompt)}
+    token = getpass.getpass(token_prompt)
     if token:
-        data["security_token"] = token
+        data[token_key] = token
     if (
         any(
             not 1 <= len(data[key]) <= 512 or any(c.isspace() for c in data[key])
-            for key in ("access_key_id", "access_key_secret")
+            for key in (id_key, secret_key)
         )
         or len(token) > 12000
     ):

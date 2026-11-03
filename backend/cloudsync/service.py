@@ -11,8 +11,15 @@ from reminders.service import on_expiry_changed
 from rest_framework.exceptions import PermissionDenied, Throttled
 
 from .models import CloudAccount, DomainAsset, SyncRun
-from .provider import AliyunDomains, SyncError, snapshot
+from .provider import AliyunDomains, SyncError, TencentDomains, snapshot
 from .verification import verify_snapshot
+
+
+def provider_for(slug):
+    """Build the vendor client a connection was registered with."""
+    account = CloudAccount.objects.get(slug=slug)
+    clients = {"aliyun": AliyunDomains, "tencent": TencentDomains}
+    return clients[account.provider](slug)
 
 
 def enqueue(account_id, request):
@@ -152,7 +159,7 @@ def fail(run_id, code):
         )
 
 
-def run_next(provider_factory=AliyunDomains):
+def run_next(provider_factory=provider_for):
     if not settings.ENABLE_CLOUD_SYNC:
         return False
     run = claim()
