@@ -1,6 +1,6 @@
 # 架构与安全边界
 
-状态：受认证保护的开发预览；2026-10-13。只读同步与邮件通知代码已实现，尚未配置真实云身份、SMTP 渠道或对接公司 SSO。采用 Vue 3、TypeScript、Django 5.2 LTS、DRF、PostgreSQL 和 Docker Compose。
+状态：受认证保护的开发预览；2026-11-04。只读同步支持阿里云与腾讯云（阿里云已在开发预览以公司测试账号联调），邮件通知代码已实现但未配置 SMTP 渠道，公司 SSO 未对接。采用 Vue 3、TypeScript、Django 5.2 LTS、DRF、PostgreSQL 和 Docker Compose。
 
 ## 数据流
 
@@ -11,6 +11,7 @@ flowchart LR
     API -->|会话 / 授权 / 审计 / 台账| DB[(开发 PostgreSQL)]
     Worker[独立 worker] -->|心跳 / 同步任务 / 快照提交| DB
     Worker -->|显式启用后 HTTPS 只读| Aliyun[阿里云 QueryDomainList]
+    Worker -->|显式启用后 HTTPS 只读| Tencent[腾讯云 DescribeDomainNameList]
     Migrate[一次性 migrate] -->|启动前迁移| DB
 ```
 
