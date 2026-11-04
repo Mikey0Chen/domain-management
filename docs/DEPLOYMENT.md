@@ -1,6 +1,6 @@
 # 部署与运维手册
 
-适用版本：`1.0.0-rc.1` 候选版本及其后续小版本。本文覆盖生产 Compose 的首次部署、发布与回退、备份恢复、监控告警、集中审计转存与密钥注入，以及常见故障处置。开发与预览环境的启动方式见 [README](../README.md) 与 [预览访问说明](PREVIEW_ACCESS.md)。
+适用版本：`1.0.0-rc.2` 候选版本及其后续小版本。本文覆盖生产 Compose 的首次部署、发布与回退、备份恢复、监控告警、集中审计转存与密钥注入，以及常见故障处置。开发与预览环境的启动方式见 [README](../README.md) 与 [预览访问说明](PREVIEW_ACCESS.md)。
 
 **当前边界**：公司仓库、内部依赖源、正式 SMTP、集中日志平台与密钥管理设施尚未接入；本文标注了这些接入点。按现阶段要求，生产配置缺失关键项时应用会**拒绝启动**并给出中文原因，而不是降级运行。
 
@@ -60,7 +60,7 @@ chmod 0444 /etc/domain-management/secrets/*
 构建机（可访问内部构建源）上执行：
 
 ```sh
-sh scripts/release_build.sh --version 1.0.0-rc.1 \
+sh scripts/release_build.sh --version 1.0.0-rc.2 \
   --registry registry.example.internal/domains --push --save-dir /srv/release
 ```
 
