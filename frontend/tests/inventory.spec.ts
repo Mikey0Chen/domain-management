@@ -50,6 +50,30 @@ test("API failure remains visible and retry recovers", async ({ page }) => {
   await expect(page.locator("tbody tr")).toHaveCount(8);
 });
 
+test("the sidebar marks exactly one page, including the two demo entries", async ({
+  page,
+}) => {
+  await authenticate(page, "inventory");
+  await page.goto("/");
+  const nav = page.getByRole("navigation", { name: "主导航" });
+  const overview = nav.getByRole("link", { name: "资产总览", exact: true });
+  const ledger = nav.getByRole("link", { name: "域名台账", exact: true });
+
+  // With demo data the sidebar carries two entries for the same page, so the in-page hash has to
+  // decide which one is marked; exactly one may ever be.
+  await expect(nav.locator("a.active")).toHaveCount(1);
+  await expect(overview).toHaveClass(/\bactive\b/);
+
+  await ledger.click();
+  await expect(nav.locator("a.active")).toHaveCount(1);
+  await expect(ledger).toHaveClass(/\bactive\b/);
+  await expect(overview).not.toHaveClass(/\bactive\b/);
+
+  await overview.click();
+  await expect(nav.locator("a.active")).toHaveCount(1);
+  await expect(overview).toHaveClass(/\bactive\b/);
+});
+
 test("desktop and mobile layouts keep page within viewport", async ({
   page,
 }) => {

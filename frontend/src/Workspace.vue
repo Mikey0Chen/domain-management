@@ -34,6 +34,19 @@ const tab = ref(
         : "audit",
 );
 
+// The sidebar has to say which page is open. It used to colour its first link, which looked like a
+// selection only while that link happened to be the landing page: with the demo entries hidden the
+// first link is 我的待办, so the highlight sat there whatever the user clicked.
+const hash = ref(window.location.hash);
+function syncHash() {
+  hash.value = window.location.hash;
+}
+const activeNav = computed(() => {
+  if (tab.value !== "inventory") return tab.value;
+  // 资产总览 and 域名台账 are two anchors into the same page; the in-page hash tells them apart.
+  return hash.value === "#inventory" ? "inventory" : "overview";
+});
+
 const overview = ref<Overview | null>(null);
 const overviewError = ref("");
 const results = ref<Domain[]>([]);
@@ -198,9 +211,11 @@ function closeDetail() {
   dialog.value?.close();
 }
 onMounted(() => {
+  window.addEventListener("hashchange", syncHash);
   if (props.user.can_read_assets) void refresh();
 });
 onBeforeUnmount(() => {
+  window.removeEventListener("hashchange", syncHash);
   listController?.abort();
   detailController?.abort();
   overviewController?.abort();
@@ -221,37 +236,70 @@ onBeforeUnmount(() => {
           ><a
             v-if="user.demo_enabled"
             href="#overview"
+            :class="{ active: activeNav === 'overview' }"
+            :aria-current="activeNav === 'overview' ? 'page' : undefined"
             @click="tab = 'inventory'"
             ><span aria-hidden="true">◫</span>资产总览</a
           >
-          <a href="#todos" @click="tab = 'todos'">我的待办</a>
+          <a
+            href="#todos"
+            :class="{ active: activeNav === 'todos' }"
+            :aria-current="activeNav === 'todos' ? 'page' : undefined"
+            @click="tab = 'todos'"
+            >我的待办</a
+          >
           <a
             v-if="user.demo_enabled"
             href="#inventory"
+            :class="{ active: activeNav === 'inventory' }"
+            :aria-current="activeNav === 'inventory' ? 'page' : undefined"
             @click="tab = 'inventory'"
             ><span aria-hidden="true">≡</span>域名台账</a
           >
-          <a href="#cloud-assets" @click="openCloud">云端台账</a
-          ><a href="#renewals" @click="tab = 'renewals'"
+          <a
+            href="#cloud-assets"
+            :class="{ active: activeNav === 'cloud' }"
+            :aria-current="activeNav === 'cloud' ? 'page' : undefined"
+            @click="openCloud"
+            >云端台账</a
+          ><a
+            href="#renewals"
+            :class="{ active: activeNav === 'renewals' }"
+            :aria-current="activeNav === 'renewals' ? 'page' : undefined"
+            @click="tab = 'renewals'"
             >续费工作台</a
           ></template
         >
-        <a v-if="user.can_manage_cloud" href="#cloud-sync" @click="tab = 'sync'"
+        <a
+          v-if="user.can_manage_cloud"
+          href="#cloud-sync"
+          :class="{ active: activeNav === 'sync' }"
+          :aria-current="activeNav === 'sync' ? 'page' : undefined"
+          @click="tab = 'sync'"
           >云账号与同步</a
         >
         <a
           v-if="user.can_manage_cloud"
           href="#notify-rules"
+          :class="{ active: activeNav === 'rules' }"
+          :aria-current="activeNav === 'rules' ? 'page' : undefined"
           @click="tab = 'rules'"
           >通知规则</a
         >
         <a
           v-if="user.role === 'security_admin'"
           href="#accounts"
+          :class="{ active: activeNav === 'accounts' }"
+          :aria-current="activeNav === 'accounts' ? 'page' : undefined"
           @click="tab = 'accounts'"
           >账号与授权</a
         >
-        <a v-if="user.role === 'auditor'" href="#audit" @click="tab = 'audit'"
+        <a
+          v-if="user.role === 'auditor'"
+          href="#audit"
+          :class="{ active: activeNav === 'audit' }"
+          :aria-current="activeNav === 'audit' ? 'page' : undefined"
+          @click="tab = 'audit'"
           >操作审计</a
         >
       </nav>
